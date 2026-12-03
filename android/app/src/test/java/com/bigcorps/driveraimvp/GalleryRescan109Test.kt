@@ -65,8 +65,11 @@ class GalleryRescan109Test {
     @Test fun noResultExplainsTheStage() {
         assertTrue(RescanDropText109.describe(OfferDropDiagnosis109.Result(OfferDropDiagnosis109.Stage.FARE, "x", 0, 1, 2, 0)).contains("tarifa"))
         assertEquals("", RescanDropText109.describe(null))
-        val work = src("OfferRescanActivityV1.kt").substringAfter("work = { settings ->").substringBefore("dispose =")
+        val source = src("OfferRescanActivityV1.kt")
+        val work = source.substringAfter("work = { settings ->").substringBefore("dispose =")
         assertTrue(work.contains("UberSpatialParser0221.parseLines(") && work.contains("OfferContextCompletion109::complete"))
+        assertTrue(source.contains("verifiedOriginalOnly && original?.sourcePackage == AppSignals.NINETY_NINE_PACKAGE"))
+        assertTrue(work.contains("FlexibleDriverOfferParser.parseSpatial(") && work.contains("diagnostic-rescan/99"))
         assertEquals(1, Regex("TextRecognition\\.getClient\\(").findAll(src("OfferRescanActivityV1.kt")).count())
     }
 }

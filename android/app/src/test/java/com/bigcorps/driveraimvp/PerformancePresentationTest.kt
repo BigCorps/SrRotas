@@ -127,6 +127,20 @@ class PerformancePresentationTest {
         assertTrue(PerformanceSnapshotJson.parse(unknownSource).issues.isEmpty())
     }
 
+    @Test fun fareGapRequiresValidatedNonzeroDenominatorAndLinksToRides() {
+        val body = payload()
+        val evidence = body.getJSONArray("answers").getJSONObject(0).getJSONObject("evidence")
+        val coverage = JSONObject().put("numerator", 0).put("denominator", 2)
+        evidence.put("coverage", coverage)
+        val issues = PerformanceSnapshotJson.parse(body).issues
+        assertTrue(PerformanceDataIssue.LINKED_FARE in issues)
+        assertEquals(PerformanceDestination.RIDES, PerformancePresentation.warningDestination("realized_revenue", null, issues))
+        coverage.put("denominator", 0)
+        assertFalse(PerformanceDataIssue.LINKED_FARE in PerformanceSnapshotJson.parse(body).issues)
+        coverage.put("denominator", "2")
+        assertFalse(PerformanceDataIssue.LINKED_FARE in PerformanceSnapshotJson.parse(body).issues)
+    }
+
     @Test fun missingMalformedOrCompleteRecordsNeverBecomeMissingOdometerOrOpenJourneys() {
         val body = payload()
         val details = body.getJSONArray("answers").getJSONObject(0).getJSONObject("details")

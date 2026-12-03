@@ -9,6 +9,19 @@ enum class PerformanceDataIssue(val explanation: String, val keys: Set<String>) 
         setOf("closed_journey_hours", "realized_revenue_per_hour", "realized_revenue_per_km", "estimated_profit")),
     ODOMETER("Há jornadas sem odômetro completo no período. Confira a quilometragem registrada; dados antigos podem não ser recuperáveis.",
         setOf("actual_distance", "realized_revenue_per_km", "estimated_profit")),
+    LINKED_FARE("Há corridas confirmadas sem tarifa vinculada no período. Confira os registros de corridas.",
+        setOf("realized_revenue", "realized_revenue_per_hour", "realized_revenue_per_km", "estimated_profit")),
+    ;
+
+    companion object {
+        fun hasMissingCoverage(coverage: org.json.JSONObject?): Boolean {
+            if (coverage == null) return false
+            val numerator = (coverage.opt("numerator") as? Number)?.toDouble() ?: return false
+            val denominator = (coverage.opt("denominator") as? Number)?.toDouble() ?: return false
+            return numerator.isFinite() && denominator.isFinite() && numerator >= 0 &&
+                numerator % 1.0 == 0.0 && denominator % 1.0 == 0.0 && numerator < denominator
+        }
+    }
 }
 
 enum class PerformanceDestination(val label: String) {
@@ -35,7 +48,11 @@ object PerformancePresentation {
             PerformanceProblem.NO_CONFIGURATION -> PerformanceDestination.SETTINGS
             else -> null
         }
-        return if (issues.any { key in it.keys }) PerformanceDestination.JOURNEYS else null
+        return when {
+            issues.any { it != PerformanceDataIssue.LINKED_FARE && key in it.keys } -> PerformanceDestination.JOURNEYS
+            PerformanceDataIssue.LINKED_FARE in issues && key in PerformanceDataIssue.LINKED_FARE.keys -> PerformanceDestination.RIDES
+            else -> null
+        }
     }
 
     fun cardDestination(key: String): PerformanceDestination? = when (key) {

@@ -591,7 +591,9 @@ class HistoryPanel(context: Context) : LinearLayout(context), StatsActions105 {
             if (snapshotProblem == null) snapshot?.issues?.filter { key in it.keys }?.forEach {
                 append("\n").append(it.explanation)
             }
-            append("\nTarifas de corridas concluídas não comprovam o recebimento final.")
+            if (key in PerformanceDataIssue.LINKED_FARE.keys) {
+                append("\nTarifas de corridas concluídas não comprovam o recebimento final.")
+            }
         }
     }
 
@@ -606,9 +608,10 @@ class HistoryPanel(context: Context) : LinearLayout(context), StatsActions105 {
                     action()
                 })
             }
-            if (key == "estimated_profit" && context is MainActivity && destination == null) {
-                panel.addView(UiKit.margin(UiKit.secondaryButton(context, PerformanceDestination.SETTINGS.label) {
-                    dialog.dismiss(); navigatePerformance(PerformanceDestination.SETTINGS)
+            if (key == "estimated_profit" && snapshotProblem == null && reading?.display() == "—") {
+                panel.addView(UiKit.margin(UiKit.secondaryButton(context, "Conferir perfil de custos") {
+                    dialog.dismiss()
+                    context.startActivity(android.content.Intent(context, CostProfileActivity::class.java))
                 }, top = 8))
             }
         }

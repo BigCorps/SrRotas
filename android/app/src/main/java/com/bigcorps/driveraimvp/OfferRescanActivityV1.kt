@@ -326,6 +326,7 @@ class OfferRescanActivityV1 : Activity() {
         val app = applicationContext
         val weak = WeakReference(this)
         val grantNonce = slotNonce
+        val originalIs99 = verifiedOriginalOnly && original?.sourcePackage == AppSignals.NINETY_NINE_PACKAGE
         val blocked = ScreenshotRescanExecutionV1.submit(
             acquire = {
                 RescanProcessStateV108.reload(this)
@@ -342,7 +343,7 @@ class OfferRescanActivityV1 : Activity() {
                 status.text = "Revisando uma imagem localmente…"
                 setState(RescanState109.PROCESSANDO, "ocr_started")
                 warning = Runnable {
-                    status.text = "OCR ainda não terminou. Aguarde; novas capturas ficam bloqueadas até a tarefa terminar. Se travar, force a parada do app nas configurações Android e reabra."
+                    status.text = "O OCR da imagem ainda está em andamento. Aguarde a conclusão antes de pedir outra releitura."
                     RescanTrace109.record(applicationContext, RescanState109.PROCESSANDO.name, "ocr_slow_20s")
                 }.also { main.postDelayed(it,20_000L) }
                 // vc110: a tela nunca fica indefinidamente em "Processando". A exclusão do OCR
@@ -361,14 +362,29 @@ class OfferRescanActivityV1 : Activity() {
                     val task = recognizer.process(InputImage.fromBitmap(image,0))
                     val text = ScreenshotRescanExecutionV1.awaitCompletion { Tasks.await(task) }
                     RescanTrace109.record(app, RescanState109.PROCESSANDO.name, "ocr_done_${text.text.length}")
-                    var offers = SpatialOfferParser.parse(text,AppSignals.UBER_PACKAGE,"diagnostic-rescan",settings,image.width,image.height)
-                    // vc109: sem card pelo caminho histórico, tenta a mesma rota espacial do Reader ao vivo
-                    // (processo isolado; nada é gravado) e completa busca/destino pelo texto do card.
-                    val spatial = OfferSpatialIsolation0221.lines(text)
-                    if (offers.isEmpty()) offers = UberSpatialParser0221.parseLines(spatial, text.text, settings, image.width, image.height)
-                    offers = offers.map(OfferContextCompletion109::complete)
+                    val offers = if (originalIs99) {
+                        FlexibleDriverOfferParser.parseSpatial(
+                            result = text,
+                            platform = "99",
+                            sourcePackage = AppSignals.NINETY_NINE_PACKAGE,
+                            captureMethod = "diagnostic-rescan/99",
+                            settings = settings,
+                            frameWidth = image.width,
+                            frameHeight = image.height,
+                        )
+                    } else {
+                        // Mantém o caminho homologado da galeria e das capturas Uber.
+                        val spatial = OfferSpatialIsolation0221.lines(text)
+                        val parsed = SpatialOfferParser.parse(text, AppSignals.UBER_PACKAGE, "diagnostic-rescan", settings, image.width, image.height)
+                        val candidates = parsed.ifEmpty {
+                            UberSpatialParser0221.parseLines(spatial, text.text, settings, image.width, image.height)
+                        }
+                        candidates.map(OfferContextCompletion109::complete)
+                    }
                     require(offers.size <= 1) { "multiple_cards" }
-                    lastDrop = if (offers.isEmpty()) runCatching { OfferDropDiagnosis109.diagnose(spatial, settings) }.getOrNull() else null
+                    lastDrop = if (offers.isEmpty() && !originalIs99) runCatching {
+                        OfferDropDiagnosis109.diagnose(OfferSpatialIsolation0221.lines(text), settings)
+                    }.getOrNull() else null
                     offers.singleOrNull() to print
                 } finally { recognizer.close() }
             },
@@ -392,11 +408,11 @@ class OfferRescanActivityV1 : Activity() {
                             if (fresh == null) "Releitura concluída: nenhuma oferta reconhecida nesta imagem${RescanDropText109.describe(lastDrop)}. Nenhum dado oficial mudou."
                             else ScreenshotRescanComparisonV1.describe(activity.original,fresh) +
                                 "\n\nPrévia recalculada; nenhum dado oficial foi sobrescrito ou sincronizado." +
-                                activity.offerSupplement(fresh, print) },
+                                (if (originalIs99) "" else activity.offerSupplement(fresh, print)) },
                         onFailure = { error -> ScreenshotRescanFailureV108.message(error) },
                     )
                     activity.refreshSafety()
-                    result.getOrNull()?.first?.let(activity::showFresh)
+                    result.getOrNull()?.first?.let { activity.showFresh(it, previewOnly = originalIs99) }
                 }
             }; Unit },
         )
@@ -405,13 +421,14 @@ class OfferRescanActivityV1 : Activity() {
     }
 
     /** vc110: oferta relida no card aprovado + Conferir / Completar / confirmação de corrida. */
-    private fun showFresh(fresh: RideOffer) {
+    private fun showFresh(fresh: RideOffer, previewOnly: Boolean) {
         listOf("fresh_card", "check", "ride", "ride_note").forEach { tag -> actions.findViewWithTag<android.view.View>(tag)?.let(actions::removeView) }
         actions.addView(UiKit.margin(OfferCardView110.build(this, fresh).apply { tag = "fresh_card" }, top = 10), 0)
         actions.addView(UiKit.margin(UiKit.secondaryButton(this, "Conferir oferta") {
             status.visibility = if (status.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
         }.apply { tag = "check" }, top = 8), 1)
         status.visibility = android.view.View.GONE
+        if (previewOnly) return
         val o = original
         val journeyExists = o?.journeyId?.let { LocalStore.get(this).journey(it) != null } == true
         if (!RescanRideDecision110.trustworthy(o, fresh, journeyExists)) {

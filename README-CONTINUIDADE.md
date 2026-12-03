@@ -24,6 +24,15 @@ HEAD candidato vc99: `0.33.22-field / versionCode 99` (aguardando homologação 
 > Histórico de fases, QA, handoffs, manifests de ZIP e roadmaps antigos foram removidos do branch principal e permanecem recuperáveis pelo Git.
 > Antes de qualquer alteração, valide também o código e os serviços atuais. Se houver conflito entre este arquivo e documentação histórica de commits antigos, este arquivo + estado atual do código/serviços prevalecem.
 
+## Relatório de campo #32 — integração vc115 em revisão
+
+- Branch `integration/field-vc115-issue-32` sobre PR #30 `06124794`. Integra a linha #33 → #34 → #37 → #38 e a linha #33 → #35 → #36. Mantém `0.33.38-field`, versionCode 115 e o layout principal do Histórico.
+- O painel expandido da janela flutuante preserva os tamanhos anteriores em Normal e Amplo. Compacto é uma opção nova e reduz largura e margens. Nenhuma fórmula do HUD foi alterada.
+- A IA apresenta limitações existentes do motor quando faltam dados. O Histórico e Estatísticas distinguem tarifa ausente de valor zero e mostram ações de acordo com a evidência disponível. A presença de registros digitalizados aguardando conferência não comprova corridas realizadas.
+- O slot de releitura do PR #38 continua limitado a 12 segundos. A expiração permite ao Reader oficial retomar mesmo quando a tarefa nativa de releitura ainda não devolveu o resultado. Validar exclusão interprocesso de ponta a ponta antes de homologar BR-14.
+- Permanecem pendentes a causa da parada prolongada do R3, a recuperação de casos sem detecção e as medições de precisão Uber/99 com gabarito. Evidência R3 de interpretação incompleta não é uma oferta oficial. Releitura de captura original exige vínculo exato e hash. Uma gravação vinculada à 99 usa o parser espacial existente da plataforma, em prévia local.
+- Homologação em aparelho e revisão cruzada pendentes. Sem release nesta integração.
+
 ## 18/11/2026 — IA conversacional Android sobre vc115 (homologação pendente)
 - Branch `feature/ia-conversacional-android-vc115`, baseada na integração vc115 PR #24, HEAD original `f12f8feb3c59a86974fe5b25c6da5a4476d3689d`. Esta base preserva Reader/OCR/HUD e captura original, que ainda não estão integrados em `main`. Não gerar APK a partir da base vc113 de `main`.
 - Apenas a aba IA e a permissão de microfone sob pedido explícito foram alteradas: `AiPanel023` usa cabeça recortada do asset oficial `sr0265_header_light`, intro discreta, bolhas com avatar pequeno, perguntas com intents reais, novo chat e evidências expansíveis sem modelo/tokens. `ConsolidatedAiPanel027037` não amplia o mascote.

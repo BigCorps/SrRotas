@@ -495,6 +495,9 @@ class AiPanel023(context: Context) : LinearLayout(context) {
         ).joinToString(" · ")
     }
 
+    private fun parseEvidenceInstant(value: String?): java.time.Instant? =
+        value?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+
     private fun addEvidenceDetails(bubble: AssistantBubble, response: BackendClient.AiAnswer) {
         if (response.evidence == null && response.metrics == null && response.limitations.isEmpty()) return
         val detail = LinearLayout(context).apply {
@@ -510,36 +513,82 @@ class AiPanel023(context: Context) : LinearLayout(context) {
         val evidence = response.evidence
         val confidence = when (evidence?.optString("confidence")) {
             "high" -> "Alta"; "medium" -> "Moderada"; "low" -> "Baixa"
-            else -> "Dados insuficientes"
+            "insufficient" -> "Dados insuficientes"
+            else -> "Não informada"
         }
         line("Confiança da análise: $confidence")
         val coverage = evidence?.optJSONObject("coverage")?.opt("value")
         val percentage = (coverage as? Number)?.toDouble()
         line("Cobertura: " + if (percentage != null && percentage.isFinite())
             "${(percentage * 100).toInt()}%" else "Não disponível")
-        line(if (evidence?.optString("completeness") == "complete")
-            "Dados completos para o recorte" else "Dados parciais para o recorte")
-        response.metrics?.let { metrics ->
-            for (i in 0 until metrics.length()) {
-                val value = metrics.optJSONObject(i) ?: continue
-                val formatted = value.optString("formatted")
-                if (formatted.isNotBlank()) line("${value.optString("label")}: $formatted")
-            }
+        when (evidence?.optString("completeness")) {
+            "complete" -> line("Dados completos para o recorte")
+            "partial" -> line("Dados parciais para o recorte")
+        }
+        val metrics = response.metrics?.let { values ->
+            (0 until values.length()).mapNotNull(values::optJSONObject)
+        }.orEmpty()
+        for (metric in metrics) {
+            val formatted = metric.optString("formatted")
+            if (formatted.isNotBlank()) line("${metric.optString("label")}: $formatted")
         }
         response.limitations.forEach { line("Limite: $it") }
-        if (response.status != "ok") line("Não há dados suficientes para uma conclusão segura.")
-        val toggle = SrUi023.body(context, "Entenda o resultado ▾", 11.5f).apply {
+        val insufficient = response.status == "insufficient"
+        if (insufficient) {
+            if (response.intent in setOf("REALIZED_EARNINGS", "PROFITABILITY", "BEST_JOURNEY") &&
+                PerformanceDataIssue.hasMissingCoverage(evidence?.optJSONObject("coverage"))
+            ) line(PerformanceDataIssue.LINKED_FARE.explanation)
+            when (response.intent) {
+                "ACTUAL_DISTANCE" -> line("Registre o odômetro no início e no fim da jornada.")
+                "COMPLETED_RIDES", "REALIZED_EARNINGS", "BEST_JOURNEY" -> {
+                    val period = evidence?.optJSONObject("period")
+                    val from = parseEvidenceInstant(period?.optString("from"))
+                    val to = parseEvidenceInstant(period?.optString("to"))
+                    val pending = if (from != null && to != null && from < to) {
+                        HistoryReviewStore109.load(context)?.rides.orEmpty().count { ride ->
+                            val occurred = parseEvidenceInstant(ride.occurredAt)
+                            occurred != null && occurred >= from && occurred < to &&
+                                ride.rideStatus == UberCompletedRide026.STATUS_COMPLETED
+                        }
+                    } else 0
+                    if (pending > 0) {
+                        line("$pending registro(s) digitalizado(s) do período aguardam conferência no aparelho.")
+                        detail.addView(UiKit.secondaryButton(context, "Abrir conferência do Histórico") {
+                            HistoryReviewActivity109.open(context)
+                        })
+                    }
+                }
+                "OPERATING_COST", "PROFITABILITY" -> {
+                    fun missingMetric(key: String) = metrics.any {
+                        it.optString("key") == key && it.has("value") && it.isNull("value")
+                    }
+                    if (response.intent == "OPERATING_COST" && missingMetric("actual_energy_spend")) {
+                        line("Não há valor pago por combustível ou energia registrado no período. Informe o valor no registro de abastecimento ou recarga.")
+                    }
+                    if (missingMetric("effective_cost_per_km")) {
+                        line("A consulta não encontrou um custo por km calculado no perfil de custos.")
+                    }
+                    if (missingMetric("effective_cost_per_km") || missingMetric("estimated_operating_cost")) {
+                        detail.addView(UiKit.secondaryButton(context, "Conferir perfil de custos") {
+                            context.startActivity(Intent(context, CostProfileActivity::class.java))
+                        })
+                    }
+                }
+            }
+        }
+        val detailsLabel = if (insufficient) "O que falta para obter essa informação?" else "Entenda o resultado"
+        val toggle = SrUi023.body(context, "$detailsLabel ▾", 11.5f).apply {
             setTextColor(SrUi023.palette(context).teal)
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = SrUi023.dp(context, 48)
             isClickable = true
             isFocusable = true
-            contentDescription = "Expandir detalhes, evidências e limitações"
+            contentDescription = detailsLabel
             setOnClickListener {
                 detail.visibility = if (detail.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                 text = if (detail.visibility == View.VISIBLE)
-                    "Ocultar detalhes ▴" else "Entenda o resultado ▾"
+                    "Ocultar detalhes ▴" else "$detailsLabel ▾"
             }
         }
         bubble.host.addView(toggle)

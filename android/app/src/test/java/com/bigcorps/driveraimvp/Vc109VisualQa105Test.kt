@@ -42,6 +42,13 @@ class Vc109VisualQa105Test {
             save(Robolectric.buildActivity(HistoryReviewActivity109::class.java).setup().get().window.decorView, "conferencia-historico-$tag")
             val main = Robolectric.buildActivity(MainActivity::class.java).get()
             save(RadarContextualPanelV1(main), "radar-regiao-$tag")
+            save(SettingsPanel027037(main), "configuracoes-grupos-$tag")
+            val floating = Robolectric.buildActivity(FloatingWindowSettingsActivity027034::class.java).setup()
+            try {
+                save(floating.get().window.decorView, "janela-flutuante-densidade-$tag")
+            } finally {
+                floating.pause().stop().destroy()
+            }
             save(Robolectric.buildActivity(OfferRescanActivityV1::class.java).setup().get().window.decorView, "releitura-estado-$tag")
         }
     }
