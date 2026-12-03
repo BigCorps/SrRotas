@@ -10,9 +10,11 @@ import java.nio.channels.FileLock
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** One open descriptor per process. Closing other descriptors for this inode can drop POSIX locks. */
-internal class NativeOcrLockV1(directory: File, private val boot: () -> Int?) {
+internal class NativeOcrLockV1(directory: File, private val bootId: () -> String? = { null }, private val clock: () -> Long = SystemClock::elapsedRealtime, private val boot: () -> Int?) {
     private val channel = RandomAccessFile(File(directory, "native-ocr-v1.lock"), "rw").channel
     private val journal = File(directory, "native-ocr-v1.owner")
+    private val staging = File(directory, "native-ocr-v1.owner.tmp")
+    private val officialIdle = File(directory, "native-ocr-v1.official")
     private var active: Owner? = null
 
     enum class Kind { M1, R3, RESCAN, AUXILIARY }
@@ -24,7 +26,7 @@ internal class NativeOcrLockV1(directory: File, private val boot: () -> Int?) {
         fun complete() { if (finished.compareAndSet(false, true)) finish() }
     }
 
-    @Synchronized fun state(): State {
+    @Synchronized fun state(now: Long? = null): State {
         if (active != null) return State.BUSY
         val lock = try {
             channel.tryLock()
@@ -33,43 +35,83 @@ internal class NativeOcrLockV1(directory: File, private val boot: () -> Int?) {
         } catch (_: Exception) {
             return State.UNCERTAIN
         } ?: return State.BUSY
-        return lock.use { if (priorOwnerUncertain()) State.UNCERTAIN else State.IDLE }
+        return lock.use { if (priorOwnerUncertain(now)) State.UNCERTAIN else State.IDLE }
     }
 
-    @Synchronized fun tryAcquire(kind: Kind, now: Long = SystemClock.elapsedRealtime()): Ticket? {
+    @Synchronized fun tryAcquire(
+        kind: Kind,
+        now: Long = clock(),
+        yieldToOfficial: Boolean = false,
+    ): Ticket? {
         if (active != null) return null
         val lock = runCatching { channel.tryLock() }.getOrNull() ?: return null
         try {
-            if (priorOwnerUncertain()) {
+            if (priorOwnerUncertain(now) || (yieldToOfficial && officialRecentlyActive(now))) {
                 lock.release()
                 return null
             }
-            val bootCount = boot() ?: -1
-            journal.outputStream().use {
-                it.write("$bootCount,${kind.name},$now".toByteArray(Charsets.UTF_8))
-            }
+            // The task is submitted only after publishing a complete record. The OS lock inode stays fixed.
+            val marker = "${boot() ?: -1},${kind.name},$now,${bootId().orEmpty()}"
+            writeAtomically(marker)
+            val acquired = Owner(kind, now, lock)
+            active = acquired
+            return Ticket { complete(acquired) }
         } catch (_: Exception) {
             runCatching { lock.release() }
             return null
         }
-        val acquired = Owner(kind, now, lock)
-        active = acquired
-        return Ticket { complete(acquired) }
     }
 
-    // A dead process loses the OS lock, but that does not establish ML Kit completion.
-    // Only a different verified device boot permits taking over an orphaned journal.
-    private fun priorOwnerUncertain(): Boolean {
+    /** A maintenance lock has no native task and must never create an orphaned OCR marker. */
+    @Synchronized fun tryRestart(now: Long): Ticket? {
+        if (active != null) return null
+        val lock = runCatching { channel.tryLock() }.getOrNull() ?: return null
+        if (runCatching { priorOwnerUncertain(now) }.getOrDefault(true)) {
+            lock.release()
+            return null
+        }
+        return Ticket { synchronized(this) { lock.release() } }
+    }
+
+    private fun writeAtomically(marker: String, target: File = journal) {
+        try {
+            staging.writeText(marker)
+            check(staging.renameTo(target)) { "native_ocr_marker_write_failed" }
+        } finally { staging.delete() }
+    }
+
+    private fun priorOwnerUncertain(now: Long?): Boolean {
         if (!journal.exists()) return false
-        val previous = runCatching { journal.readText().substringBefore(',').toInt() }.getOrNull()
-        val current = boot()
-        return previous == null || previous < 0 || current == null || previous == current
+        val previous = runCatching { journal.readText().trim().split(',') }.getOrNull() ?: return true
+        val previousCounter = previous.firstOrNull()?.toIntOrNull() ?: return true
+        val previousId = previous.getOrNull(3)?.takeIf(::validBootId)
+        val currentId = bootId()?.takeIf(::validBootId)
+        if (previousId != null && currentId != null) return previousId == currentId
+        val currentCounter = boot()
+        if (previousCounter >= 0 && currentCounter != null) return currentCounter <= previousCounter
+        val started = previous.getOrNull(2)?.toLongOrNull()
+        return now == null || started == null || started <= now
+    }
+
+    private fun validBootId(value: String) =
+        value.length == 36 && runCatching { java.util.UUID.fromString(value).toString() == value }.getOrDefault(false)
+
+    private fun officialRecentlyActive(now: Long): Boolean {
+        if (!officialIdle.exists()) return false
+        return runCatching {
+            val ended = officialIdle.readText().toLong()
+            ended in 0..now && now - ended < 2_500L
+        }.getOrDefault(true)
     }
 
     @Synchronized private fun complete(owner: Owner) {
         if (active !== owner) return
         try {
-            if (!journal.delete() && journal.exists()) return
+            if (owner.kind == Kind.M1 || owner.kind == Kind.R3) {
+                // Same lock serializes this advisory stamp and admission. Failure defers experimental replay.
+                runCatching { writeAtomically(clock().toString(), officialIdle) }
+            }
+            journal.delete()
         } finally {
             active = null
             runCatching { owner.lock.release() }
@@ -77,7 +119,7 @@ internal class NativeOcrLockV1(directory: File, private val boot: () -> Int?) {
     }
 
     @Synchronized fun diagnostic(now: Long): JSONObject = JSONObject().apply {
-        val observed = state()
+        val observed = state(now)
         put("state", observed.name)
         if (observed == State.BUSY) {
             val fields = runCatching { journal.readText().split(',') }.getOrNull()
@@ -97,12 +139,19 @@ internal object NativeOcrOwnershipV1 {
         val app = context.applicationContext
         return runCatching {
             val bootCount = runCatching { Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull()
-            NativeOcrLockV1(app.noBackupFilesDir) { bootCount }.also { instance = it }
+            val kernelBoot = runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }.getOrNull()
+            NativeOcrLockV1(app.noBackupFilesDir, bootId = { kernelBoot }) { bootCount }.also { instance = it }
         }.getOrNull()
     }
 
-    fun acquire(context: Context, kind: NativeOcrLockV1.Kind) = coordinator(context)?.tryAcquire(kind)
-    fun state(context: Context) = coordinator(context)?.state() ?: NativeOcrLockV1.State.UNCERTAIN
+    fun acquire(context: Context, kind: NativeOcrLockV1.Kind, yieldToOfficial: Boolean = false): NativeOcrLockV1.Ticket? {
+        val activeRescan = kind == NativeOcrLockV1.Kind.RESCAN &&
+            (yieldToOfficial || SettingsRepository(context).currentJourneyId().isNotBlank())
+        if (activeRescan && !ScreenshotRescanGateV1.journeyExperimentEnabled(context)) return null
+        return coordinator(context)?.tryAcquire(kind, yieldToOfficial = activeRescan)
+    }
+    fun maintenance(context: Context) = coordinator(context)?.tryRestart(SystemClock.elapsedRealtime())
+    fun state(context: Context) = coordinator(context)?.state(SystemClock.elapsedRealtime()) ?: NativeOcrLockV1.State.UNCERTAIN
 }
 
 /** Service replacement retires the recognizer. The outstanding task closes it on completion. */

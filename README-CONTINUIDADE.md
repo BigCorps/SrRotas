@@ -2,7 +2,7 @@
 
 SINGLE_SOURCE_OF_TRUTH: true
 CANONICAL_CONTINUITY_VERSION: 2026-10-15.1
-CURRENT_HEAD_STAGE: 0.33.38-field / versionCode 115 — candidata isolada de vc114 + PR #23; gates CI/assinatura aprovados; homologação física pendente
+CURRENT_HEAD_STAGE: 0.33.39-field / versionCode 116 — gate de homologação do PR #39; geração assinada depende de aprovação
 GREEN_BASELINE_BEFORE_DOC_CLEANUP: 35885221f36b7f048af229745d75f1e483bc6524
 Base Android homologada: `0.33.6-field / versionCode 83`
 Field validada mais recente: `0.33.8-field / versionCode 85`
@@ -17,12 +17,18 @@ HEAD anterior vc110: `0.33.33-field / versionCode 110` (estabilização do Reade
 HEAD anterior vc111: `0.33.34-field / versionCode 111` (Histórico Uber por geometria, releitura na jornada, Conferência e evidência do Reader)
 HEAD anterior vc112: `0.33.35-field / versionCode 112` (R3 Reader principal com M1 de reserva; falha de detecção do serviço)
 HEAD anterior vc113: `0.33.36-field / versionCode 113` (detecção do serviço R3 corrigida)
-HEAD atual: `0.33.38-field / versionCode 115` (integração isolada para homologação, não main)
+HEAD atual: `0.33.39-field / versionCode 116` (gate de homologação no draft #39)
 HEAD candidato vc99: `0.33.22-field / versionCode 99` (aguardando homologação física)
 
 > Este arquivo é a única fonte operacional de verdade para agentes e continuidade do desenvolvimento.
 > Histórico de fases, QA, handoffs, manifests de ZIP e roadmaps antigos foram removidos do branch principal e permanecem recuperáveis pelo Git.
 > Antes de qualquer alteração, valide também o código e os serviços atuais. Se houver conflito entre este arquivo e documentação histórica de commits antigos, este arquivo + estado atual do código/serviços prevalecem.
+
+## Gate de campo vc116 — draft #39
+
+- A versão `0.33.39-field` / versionCode 116 usa `com.srrotas.app` e o mesmo certificado da vc115. A geração é manual, sobre o SHA revisado, com apenas um APK operacional. O repositório público recebe somente o pacote criptografado para o destinatário autorizado. [Procedimento e roteiro](docs/contracts/FIELD-VC116-GATE.md).
+- O reinício explícito adquire o lock de manutenção dentro do processo que será encerrado e o processo auxiliar relança o app após receber a morte do endpoint Binder. O marcador nativo é publicado por rename no mesmo diretório privado. Recuperação usa contador de boot, ID de boot do kernel quando legível ou regressão comprovada do relógio monotônico.
+- A releitura durante jornada fica desativada por padrão. A configuração experimental pode ser alterada separadamente e a visualização de capturas permanece disponível. O experimento aguarda a janela de ociosidade do Reader e exibe aviso no Agora e na janela flutuante.
 
 ## Relatório de campo #32 — integração vc115 em revisão
 

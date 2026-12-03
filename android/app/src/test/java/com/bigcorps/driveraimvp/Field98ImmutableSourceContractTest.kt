@@ -80,7 +80,7 @@ class Field98ImmutableSourceContractTest {
             "RadarMapLastEpisodeV1.kt" to "0458c2ead0013791f2d3b52ff81fb5bf43ff7db3",
             // vc107: RadarMiniMapViewV1/RadarMapBitmapSurfaceV1/RadarMapBitmapHealthV1/RadarMapRenderGateV1 removed (no embedded map).
             "RadarContextualClientV1.kt" to "f839140885259dbd80dba6e04041df9ee214a961",
-            "ScreenshotRescanGateV1.kt" to "7dbb1e0c79a7f985ce2a13921da66cdca583ee56", // reviewed vc102 gallery exception + vc111 journey slot (JourneyRescanSlot111),
+            "ScreenshotRescanGateV1.kt" to "8db8410200a858c5bc4330517054b9705cd4b569", // reviewed vc102 gallery exception + vc111 journey slot (JourneyRescanSlot111),
             "ScreenshotRescanExecutionV1.kt" to "385fae576f0f6828a3931f2c9397f5a82940cf55",
             "ScreenshotRescanImageV1.kt" to "f74d70b30029beaaffeb3c5cbb9549d325cd88a4",
             "PrivateScreenshotIndexV1.kt" to "164b813aec62dd23350e9e66c5f064d18ac9e288",

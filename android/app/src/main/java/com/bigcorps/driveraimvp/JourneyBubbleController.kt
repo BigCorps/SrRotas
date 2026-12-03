@@ -235,6 +235,10 @@ object JourneyBubbleController {
             contentDescription = "Abrir menu do Sr. Rotas"
         }
         column.addView(icon)
+        column.addView(SrUi023.pill(context, "Leitura limitada", "warn").apply {
+            tag = "reader_health_notice"
+            visibility = View.GONE
+        })
 
         val detail = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -396,6 +400,12 @@ object JourneyBubbleController {
         } else {
             "Sr. Rotas: nenhuma corrida em andamento. Abrir menu."
         }
+        val health = com.srrotas.app.r3lab.ReaderHealthMonitor113.noticeText(com.srrotas.app.r3lab.ReaderHealthMonitor113.last)
+        mainColumn?.findViewWithTag<View>("reader_health_notice")?.apply {
+            visibility = if (health == null) View.GONE else View.VISIBLE
+            contentDescription = health
+        }
+        if (health != null) icon.contentDescription = "${icon.contentDescription} $health"
         detail?.background = UiKit.rounded(context, surface, 20, line, 1)
         railHost?.layoutParams = (railHost?.layoutParams as? LinearLayout.LayoutParams)?.apply {
             topMargin = UiKit.dp(context, prefs.sizeDp() + 6)
@@ -447,6 +457,7 @@ object JourneyBubbleController {
             prefs.position().first, prefs.position().second, messagesOpen,
             JourneyCoordinator.snapshot(context).isDoingRide,
             MessagePresetStore023.syncedAt(context),
+            com.srrotas.app.r3lab.ReaderHealthMonitor113.last?.reason,
             viewportSize(context).first,
             viewportSize(context).second,
         ).joinToString("|")
@@ -455,6 +466,9 @@ object JourneyBubbleController {
     private fun rebuildPanel(context: Context) {
         val holder = panel ?: return
         holder.removeAllViews()
+        com.srrotas.app.r3lab.ReaderHealthMonitor113.noticeText(com.srrotas.app.r3lab.ReaderHealthMonitor113.last)?.let { health ->
+            holder.addView(UiKit.margin(UiKit.body(context, health, 11f), bottom = 7))
+        }
         val p = UiKit.palette(context)
         val snapshot = JourneyCoordinator.snapshot(context)
         val prefs = JourneyUiPreferences(context)

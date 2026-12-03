@@ -156,7 +156,11 @@ class NowPanel027037(context: Context) : ScrollView(context) {
 
         // Develop Mode: sem explicações redundantes. Detalhe só aparece quando
         // há uma ação real de recuperação pendente.
-        journeyDetail.text = if (recoveryNeeded || readerNeedsUser) "Jornada preservada" else ""
+        journeyDetail.text = when {
+            readerNeedsUser -> com.srrotas.app.r3lab.ReaderHealthMonitor113.noticeText(verdict).orEmpty()
+            recoveryNeeded -> "Jornada preservada"
+            else -> ""
+        }
         journeyDetail.visibility = if (recoveryNeeded || readerNeedsUser) View.VISIBLE else View.GONE
         preflight.visibility = if (active) View.GONE else View.VISIBLE
     }

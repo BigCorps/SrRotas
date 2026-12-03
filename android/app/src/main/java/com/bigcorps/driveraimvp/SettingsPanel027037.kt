@@ -90,6 +90,20 @@ class SettingsPanel027037(context: Context) : ScrollView(context) {
         addTile("Screenshots das ofertas", "Backup visual local das ofertas reconhecidas", R.drawable.sr23_ic_camera, p.blue) {
             showScreenshotSetting()
         }
+        addTile("Releitura experimental na jornada", "Desativada por padrão. Pode atrasar a leitura de novas ofertas.", R.drawable.sr23_ic_camera, p.blue) {
+            val enabled = ScreenshotRescanGateV1.journeyExperimentEnabled(context)
+            AlertDialog.Builder(context)
+                .setTitle("Releitura experimental na jornada")
+                .setMessage("Durante uma releitura, o Reader pode perder ofertas que aparecem por pouco tempo. A visualização das capturas continua disponível.")
+                .setNegativeButton("Voltar", null)
+                .setPositiveButton(if (enabled) "Desativar" else "Ativar experimento") { _, _ ->
+                    val saved = ScreenshotRescanGateV1.setJourneyExperiment(context, !enabled)
+                    android.widget.Toast.makeText(context,
+                        if (!saved) "Não foi possível alterar a configuração."
+                        else if (enabled) "Releitura na jornada desativada." else "Releitura experimental ativada.",
+                        android.widget.Toast.LENGTH_SHORT).show()
+                }.show()
+        }
         addSection("Dados")
         addTile("Dados e sincronização", "Sincronizar preferências e dados pendentes", R.drawable.sr23_ic_cloud_sync, p.teal) {
             (context as? MainActivity)?.requestFullSync(true)

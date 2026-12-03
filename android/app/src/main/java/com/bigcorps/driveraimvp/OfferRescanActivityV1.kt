@@ -336,7 +336,7 @@ class OfferRescanActivityV1 : Activity() {
                 else {
                     val gate = ScreenshotRescanGateV1.acquire(this, grantNonce)
                     if (gate != null) gate else {
-                        nativeTicket = NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.RESCAN)
+                        nativeTicket = NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.RESCAN, yieldToOfficial = grantNonce != null)
                         if (nativeTicket != null) null else {
                             ScreenshotRescanGateV1.complete()
                             if (NativeOcrOwnershipV1.state(app) == NativeOcrLockV1.State.UNCERTAIN)
@@ -356,7 +356,8 @@ class OfferRescanActivityV1 : Activity() {
                 bitmap = null
                 preview.setImageDrawable(null)
                 operation = true; confirm.isEnabled = false; choose.isEnabled = false
-                status.text = "Revisando uma imagem localmente…"
+                status.text = if (requestJourney.isBlank()) "Revisando uma imagem localmente…"
+                    else "Releitura experimental em andamento. O reconhecimento de novas ofertas pode ficar limitado até a conclusão."
                 setState(RescanState109.PROCESSANDO, "ocr_started")
                 warning = Runnable {
                     status.text = "O OCR da imagem ainda está em andamento. Aguarde a conclusão antes de pedir outra releitura."

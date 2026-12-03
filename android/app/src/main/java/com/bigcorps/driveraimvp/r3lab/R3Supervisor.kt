@@ -182,9 +182,12 @@ object R3Supervisor {
      * concluir no prazo, a tarefa continua dona do ticket até concluir de fato (o watchdog falha fechado).
      */
     fun replayRecognize(context: Context, bitmap: Bitmap, waitMs: Long = 12_000L, ocrMs: Long = 30_000L): Result<Text> {
+        val journey = SettingsRepository(context).currentJourneyId().isNotBlank()
+        if (journey && !com.srrotas.app.ScreenshotRescanGateV1.journeyExperimentEnabled(context))
+            return Result.failure(IllegalStateException("journey_rescan_experiment_disabled"))
         val token = exclusivity.reserveReplay() ?: return Result.failure(IllegalStateException("replay_busy"))
         try {
-            val deadline = clock() + waitMs
+            val deadline = clock() + if (journey) 0L else waitMs
             while (true) {
                 lease.expire()?.let { R3LabTelemetry.count("watchdog_capture") }
                 if (exclusivity.replayReady(token, lease.isBusy())) break

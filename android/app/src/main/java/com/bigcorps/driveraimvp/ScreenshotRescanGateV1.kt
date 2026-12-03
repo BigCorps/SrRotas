@@ -9,6 +9,7 @@ import android.widget.Toast
  * manually restarted process. Never release a rescan lease on a UI timeout/destroy. */
 internal enum class ScreenshotRescanBlockV1(val message: String) {
     DISABLED("Rescan OCR desativado."),
+    JOURNEY_EXPERIMENT_OFF("Releitura na jornada está desativada. Você pode visualizar a captura original ou habilitar a função experimental em Configurações."),
     JOURNEY("Jornada ativa: a releitura aguarda um intervalo da leitura oficial, sem corrida em andamento."),
     CAPTURE("Captura em andamento: somente visualização; nenhuma captura foi interrompida."),
     OTHER_OCR("Outro OCR em andamento. Aguarde a conclusão antes de reler."),
@@ -44,6 +45,13 @@ object ScreenshotRescanGateV1 {
     private val lease = ScreenshotRescanLeaseV1()
     fun enabled(context: Context) =
         context.getSharedPreferences("field_rescan_v1",0).getBoolean("enabled",true)
+    private fun journeyOptIn(context: Context) = java.io.File(context.noBackupFilesDir, "journey-rescan-experimental")
+    fun journeyExperimentEnabled(context: Context): Boolean = runCatching { journeyOptIn(context).isFile }.getOrDefault(false)
+    fun setJourneyExperiment(context: Context, enabled: Boolean): Boolean = runCatching {
+        val file = journeyOptIn(context)
+        if (enabled) file.isFile || file.createNewFile() else !file.exists() || file.delete()
+    }.getOrDefault(false)
+
     fun setEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences("field_rescan_v1",0).edit().putBoolean("enabled",enabled).apply()
     }
@@ -63,6 +71,7 @@ object ScreenshotRescanGateV1 {
         val services = context.getSystemService(ActivityManager::class.java).getRunningServices(Int.MAX_VALUE)
         when {
             !enabled(context) -> ScreenshotRescanBlockV1.DISABLED
+            repo.currentJourneyId().isNotBlank() && !journeyExperimentEnabled(context) -> ScreenshotRescanBlockV1.JOURNEY_EXPERIMENT_OFF
             repo.currentJourneyId().isNotBlank() && !granted -> ScreenshotRescanBlockV1.JOURNEY
             services.any { it.service.className.endsWith("UberDigitizationCaptureService026") } -> ScreenshotRescanBlockV1.CAPTURE
             !granted && (repo.isProjectionActive() || services.any { it.service.className.endsWith("MediaProjectionOcrService") }) ->

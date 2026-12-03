@@ -24,10 +24,12 @@ class JourneyRescan111Test {
     private val app get() = RuntimeEnvironment.getApplication()
     @Before fun setUp() {
         File(app.filesDir, "journey_rescan_slot_111.json").delete()
+        ScreenshotRescanGateV1.setJourneyExperiment(app, true)
         SettingsRepository(app).setCurrentJourney("journey-111", "2026-11-05T10:00:00Z")
     }
     @After fun tearDown() {
         JourneyRescanSlot111.read(app)?.let { JourneyRescanSlot111.finish(app, it.nonce, "test_finished") }
+        ScreenshotRescanGateV1.setJourneyExperiment(app, false)
         SettingsRepository(app).setCurrentJourney("", "")
     }
 
@@ -122,6 +124,15 @@ class JourneyRescan111Test {
             ScreenshotRescanGateV1.setEnabled(app, true)
             native.complete()
         }
+    }
+
+    @Test fun disablingExperimentLeavesTheGlobalRescanSettingAvailable() {
+        ScreenshotRescanGateV1.setJourneyExperiment(app, false)
+        assertTrue(ScreenshotRescanGateV1.enabled(app))
+        assertEquals(ScreenshotRescanBlockV1.JOURNEY_EXPERIMENT_OFF, ScreenshotRescanGateV1.precheck(app))
+        JourneyRescanSlot111.onRequest(app, "nonce-experiment-off")
+        assertEquals("denied", JourneyRescanSlot111.read(app)?.state)
+        assertNull(NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.RESCAN))
     }
 
     @Test fun pendingImageStaysPrivateUntilProcessed() {

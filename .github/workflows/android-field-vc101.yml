@@ -8,6 +8,11 @@ on:
       - 'android/**'
       - '.github/workflows/android-field-vc101.yml'
   workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Full reviewed HEAD SHA (required for vc116 on its integration branch)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -17,7 +22,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  vc116:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'BigCorps/SrRotas' && github.ref == 'refs/heads/integration/field-vc115-issue-32'
+    uses: ./.github/workflows/field-vc116-private.yml
+    with:
+      approved_sha: ${{ inputs.approved_sha }}
+    secrets: inherit
   build:
+    if: github.ref != 'refs/heads/integration/field-vc115-issue-32'
     name: Android / Field APK
     runs-on: ubuntu-latest
     env:

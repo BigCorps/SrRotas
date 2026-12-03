@@ -53,6 +53,7 @@ object ReaderHealthMonitor113 {
             serviceConnected = ReaderHeartbeat113.connected,
             tickAgeMs = ReaderHeartbeat113.tickAgeMs(c),
             ocrPoisoned = ReaderHeartbeat113.persistedPoisoned(c),
+            nativeRescanActive = native?.optString("owner") == "RESCAN",
             nativeOcrBlocked = native?.let { it.optString("state") == "UNCERTAIN" || it.optLong("age_ms") >= 60_000L } == true,
         )
     }
@@ -132,7 +133,11 @@ object ReaderHealthMonitor113 {
         JourneyBubbleController.show(c) // contagem de reanexação só em discardDetached
     }
 
+    fun noticeText(v: ReaderVerdict?): String? =
+        v?.takeIf { it.needsUser }?.let(::message)
+
     fun message(v: ReaderVerdict): String = when (v.reason) {
+        "native_rescan_active" -> "Releitura em andamento. O reconhecimento de novas ofertas está limitado até a conclusão."
         "ocr_stuck_restart_required", "native_ocr_unfinished" ->
             "O OCR do leitor ainda não confirmou a conclusão. Aguarde ou reinicie o aparelho se a leitura não voltar."
         "accessibility_disabled" -> "A Acessibilidade do Sr. Rotas está desligada. Toque para reativar o R3 ou usar o M1 nesta jornada."
@@ -210,6 +215,7 @@ class JourneyReaderRecoveryActivity113 : Activity() {
         body.addView(UiKit.margin(UiKit.secondaryButton(this, "← Voltar") { finish() }, top = 2))
         body.addView(SrUi023.title(this, "Leitor desta jornada", 22f))
         body.addView(SrUi023.body(this, stateText(v), 12.5f))
+        if (inputs.nativeRescanActive && !inputs.nativeOcrBlocked) return
         if (inputs.nativeOcrBlocked) {
             body.addView(UiKit.margin(SrUi023.body(this,
                 "A última tarefa de leitura ainda não confirmou a conclusão. Aguarde. Se a leitura não voltar, reinicie o aparelho. A jornada permanece registrada.",

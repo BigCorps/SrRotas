@@ -214,30 +214,34 @@ class ReaderHealth113Test {
         val restart = src("r3lab/ReaderRestart113.kt")
         assertFalse("never ends the journey", restart.contains("endJourney") || restart.contains("clearCurrentJourney"))
         assertFalse("never a second recognizer", restart.contains("TextRecognition"))
-        assertTrue(restart.contains("Process.killProcess(mainPid)"))
+        assertTrue(restart.contains("Process.killProcess(Process.myPid())"))
         val manifest = src("../../../../AndroidManifest.xml")
         assertTrue(manifest.contains("ReaderRestartActivity113\" android:exported=\"false\" android:process=\":restart113\""))
         assertTrue("restart process boots nothing", src("SrRotasApplication.kt").contains("if (isRestartProcess) return"))
         val act = src("r3lab/ReaderHealthMonitor113.kt").substringAfter("inputs.ocrPoisoned ->").substringBefore("!inputs.serviceConfigured")
         assertFalse("stuck OCR does not offer a process kill as recovery", act.contains("ReaderRestart113.restart(this)"))
         assertTrue(act.contains("reinicie o aparelho"))
-        assertTrue(restart.contains("NativeOcrOwnershipV1.state(app)"))
+        assertTrue(restart.contains("NativeOcrOwnershipV1.maintenance(app)"))
     }
 
-    @Test fun restartAfterStuckOcrBringsR3BackButKeepsOtherFallbacks() {
+    @Test fun restartRequestsPrivateEndpointWithoutChangingJourneyOrFallbackBeforeAuthorization() {
         com.srrotas.app.SettingsRepository(app).setCurrentJourney("journey-R", "2026-11-13T10:00:00Z")
         val act = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
         R3Mode.setFallback(app, "journey-R", "ocr_stuck")
         ReaderRestart113.restart(act)
-        assertFalse("stuck-OCR fallback cleared: R3 is the reader again after restart", R3Mode.fallbackActive(app, "journey-R"))
         val started = shadowOf(act).nextStartedActivity
         assertEquals(ReaderRestartActivity113::class.java.name, started.component!!.className)
-        assertTrue("main pid handed to the restart process", started.hasExtra(ReaderRestart113.EXTRA_PID)) // Robolectric pid = 0
-        R3Mode.setFallback(app, "journey-R", "accessibility_disconnected")
-        ReaderRestart113.restart(org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get())
-        assertTrue("other reasons are kept", R3Mode.fallbackActive(app, "journey-R"))
-        assertTrue(app.getSharedPreferences("reader_health_113", 0).getInt("restart_requested_count", 0) >= 2)
+        assertNotNull(started.extras!!.getBinder(ReaderRestart113.ENDPOINT))
+        assertTrue(R3Mode.fallbackActive(app, "journey-R"))
+        assertEquals("journey-R", com.srrotas.app.SettingsRepository(app).currentJourneyId())
         com.srrotas.app.SettingsRepository(app).clearCurrentJourney()
+    }
+
+    @Test fun manualOcrShowsHealthWarningBeforeTheLongTaskThreshold() {
+        val v = eval(inputs().copy(nativeRescanActive = true))
+        assertTrue(v.needsUser)
+        assertEquals("native_rescan_active", v.reason)
+        assertTrue(ReaderHealthMonitor113.noticeText(v)!!.contains("reconhecimento de novas ofertas"))
     }
 
     @Test fun m1TakingOverAnOpenJourneyAlwaysTurnsR3OffAndCancelOnlyUndoesItsOwnFallback() {

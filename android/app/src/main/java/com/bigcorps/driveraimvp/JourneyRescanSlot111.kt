@@ -75,6 +75,7 @@ object JourneyRescanSlot111 {
         val journey = repo.currentJourneyId()
         val ride = journey.isNotBlank() && runCatching { LocalStore.get(app).currentDoingRide(journey) != null }.getOrDefault(true)
         val denial = decide(ScreenshotRescanGateV1.enabled(app), ride, UberHistoryProjectionTap108.isActive())
+            ?: (if (!ScreenshotRescanGateV1.journeyExperimentEnabled(app)) Denial.DISABLED else null)
             ?: when (NativeOcrOwnershipV1.state(app)) {
                 NativeOcrLockV1.State.BUSY -> Denial.OFFICIAL_BUSY
                 NativeOcrLockV1.State.UNCERTAIN -> Denial.OCR_UNCERTAIN
