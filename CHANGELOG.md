@@ -1,6 +1,12 @@
 ## Candidata vc115 / 0.33.38-field
 - Integra captura original aprovada no PR #23 sobre vc114; preserva Reader/OCR/HUD e políticas. Gates aprovados no código 5f58704: 823 testes por variante, zero falhas, 66 capturas nativas; APK padrão assinado com certificado estável e identidade/SHA conferidos. Artefato privado 14134151948. Homologação física pendente.
 
+## Integração vc115 — segunda rodada do relatório de campo #32
+
+- Coordena posse do OCR por tarefa entre M1, R3, releitura e caminhos auxiliares. O prazo da UI e a autorização de início não liberam tarefas nativas.
+- Persiste progresso redigido do R3, disponibiliza conferência de quadros autorizados sem oferta e verifica novas capturas privadas M1 por hash de origem.
+- Compartilha orientação por recorte entre IA e Estatísticas. Ajusta a largura e as ações de rota nos três modos do HUD.
+
 ## Integração vc115 — relatório de campo #32
 
 - Consolida os PRs #33 a #38 sobre a IA conversacional do PR #30.

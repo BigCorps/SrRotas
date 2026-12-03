@@ -72,6 +72,22 @@ class OriginalCaptureLookupTest {
         assertNull(OriginalCaptureLookupV1.resolve(app, "other-id").snapshot)
         assertTrue(OriginalCaptureLookupV1.DIGITIZED_REASON.contains("sem imagem original vinculada"))
     }
+    @Test fun newM1DigestIsExactAndAChangedFileIsRejected() {
+        val offer = Fixtures108.offer("m1-sha", 20.0).copy(captureMethod = "media-projection-ocr/uber")
+        LocalStore.get(app).saveOffer(offer)
+        val directory = File(app.filesDir, "private-offer-captures").apply { mkdirs() }
+        val file = File(directory, "new-m1.jpg").apply { writeText("original") }
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        PrivateScreenshotIndexV1.saved(app, offer.localId, file, sha)
+        val exact = OriginalCaptureLookupV1.resolve(app, offer.localId)
+        assertEquals(sha, exact.sha256)
+        exact.snapshot?.close()
+        assertNull(OriginalCaptureLookupV1.resolve(app, "m1-unknown").snapshot)
+        file.writeText("altered")
+        assertNull(OriginalCaptureLookupV1.resolve(app, offer.localId).snapshot)
+    }
+
     @Test fun storageAccessFailureIsReportedWithoutPathOrBreakingHistory() {
         linked("path"); assertTrue(db.updateImage("path", R3EvidenceStatus.READY, "../../private.txt", "a".repeat(64), null))
         val result = OriginalCaptureLookupV1.resolve(app, "offer-path")

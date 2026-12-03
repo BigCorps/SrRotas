@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class DriverAccessibilityService : AccessibilityService() {
     private lateinit var repo: SettingsRepository
-    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    private val recognizer by lazy { OcrClientLifetimeV1(TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)) }
     private val ocrBusy = AtomicBoolean(false)
     private val preview by lazy { OverlayController(this) }
     private var lastNodeReadAt = 0L
@@ -110,7 +110,7 @@ class DriverAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         com.srrotas.app.r3lab.ReaderHeartbeat113.serviceDisconnected(this, "destroy")
         if (BuildConfig.R3_LAB || com.srrotas.app.r3lab.R3Mode.supervisorLoaded) com.srrotas.app.r3lab.R3Supervisor.detach(this)
-        runCatching { recognizer.close() }; super.onDestroy()
+        runCatching { recognizer.retire() }; super.onDestroy()
     }
 
     private data class TreeSnapshot(val text: String, val spatial: List<SpatialOcrLine>)
@@ -148,8 +148,22 @@ class DriverAccessibilityService : AccessibilityService() {
                 if (raw == null) { ocrBusy.set(false); return }
                 val windowSpecific = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
                 val bitmap = if (windowSpecific) raw else cropFullDisplay(raw, bounds)
-                recognizer.process(InputImage.fromBitmap(bitmap, 0))
-                    .addOnSuccessListener { result ->
+                fun dispose() {
+                    if (bitmap !== raw && !bitmap.isRecycled) bitmap.recycle()
+                    if (!raw.isRecycled) raw.recycle()
+                    ocrBusy.set(false)
+                }
+                val ticket = NativeOcrOwnershipV1.acquire(this@DriverAccessibilityService, NativeOcrLockV1.Kind.AUXILIARY)
+                if (ticket == null) { dispose(); return }
+                val client = recognizer.begin()
+                val task = runCatching { client?.process(InputImage.fromBitmap(bitmap, 0)) }.getOrNull()
+                if (task == null) {
+                    if (client != null) recognizer.end()
+                    ticket.complete()
+                    dispose()
+                    return
+                }
+                task.addOnSuccessListener { result ->
                         val routed = DriverPlatformOfferRouter.parse(result, repo.load(), bitmap.width, bitmap.height)
                         if (routed.candidate) ReaderLabTelemetry0270361.visualCandidate(this@DriverAccessibilityService)
                         val spatial = OfferSpatialIsolation0221.lines(result)
@@ -168,9 +182,7 @@ class DriverAccessibilityService : AccessibilityService() {
                     }
                     .addOnFailureListener { LocalLog.append(this@DriverAccessibilityService, "Reader M2 OCR falhou: ${it.message}") }
                     .addOnCompleteListener {
-                        if (bitmap !== raw && !bitmap.isRecycled) bitmap.recycle()
-                        if (!raw.isRecycled) raw.recycle()
-                        ocrBusy.set(false)
+                        try { dispose() } finally { recognizer.end(); ticket.complete() }
                     }
             }
 

@@ -225,6 +225,22 @@ class R3LabDb private constructor(context: Context) : SQLiteOpenHelper(context.a
         c.moveToFirst(); EvidenceCoverage(c.getInt(0), c.getInt(1), c.getInt(2), c.getInt(3), c.getInt(4))
     }
 
+    /** Only zero-candidate observations retained by the operational detector, without any offer link. */
+    internal fun unparsedEvidence(nowMs: Long, frameId: String? = null): List<FrameRow> {
+        val ids = readableDatabase.rawQuery("""SELECT f.frame_id FROM r3_frame f
+            WHERE f.storage_status='READY' AND f.captured_at_ms BETWEEN ? AND ?
+            AND (?='' OR f.frame_id=?)
+            AND EXISTS (SELECT 1 FROM r3_observation b WHERE b.frame_id=f.frame_id AND b.candidate_count=0)
+            AND NOT EXISTS (SELECT 1 FROM r3_observation b WHERE b.frame_id=f.frame_id AND b.candidate_count<>0)
+            AND NOT EXISTS (SELECT 1 FROM r3_offer_evidence e WHERE e.frame_id=f.frame_id)
+            AND NOT EXISTS (SELECT 1 FROM r3_official_link l WHERE l.frame_id=f.frame_id)
+            ORDER BY f.captured_at_ms DESC LIMIT 20""",
+            arrayOf((nowMs - R3EvidenceStore.UNLINKED_RETENTION_MS).toString(), nowMs.toString(), frameId.orEmpty(), frameId.orEmpty())).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        }
+        return ids.mapNotNull(::frame)
+    }
+
     /** Frames com imagem que nunca foram vinculados a uma oferta do laboratório (candidatos descartados). */
     fun unlinkedFramesBefore(cutoffMs: Long): List<String> = readableDatabase.rawQuery(
         "SELECT frame_id FROM r3_frame f WHERE captured_at_ms < ? AND storage_status IN ('STAGED','READY') AND NOT EXISTS (SELECT 1 FROM r3_offer_evidence e WHERE e.frame_id=f.frame_id) AND NOT EXISTS (SELECT 1 FROM r3_official_link o WHERE o.frame_id=f.frame_id)",
@@ -241,6 +257,8 @@ class R3LabDb private constructor(context: Context) : SQLiteOpenHelper(context.a
  * a oferta nem o OCR. Sem consentimento de imagem nada é gravado em disco.
  */
 class R3EvidenceStore(private val context: Context, private val db: R3LabDb = R3LabDb.get(context)) {
+    internal companion object { const val UNLINKED_RETENTION_MS = 600_000L }
+
     val dir: File get() = File(context.filesDir, "r3lab/frames").apply { mkdirs() }
 
     fun persist(frameId: String, bitmap: Bitmap): Boolean {
@@ -287,7 +305,7 @@ class R3EvidenceStore(private val context: Context, private val db: R3LabDb = R3
 
     /** Retenção: descarta não vinculados (2 min), mais antigos que N dias e excesso de quota. */
     fun enforceRetention(nowMs: Long = System.currentTimeMillis()) {
-        db.unlinkedFramesBefore(nowMs - 600_000L).forEach { purge(it, "unlinked") }
+        db.unlinkedFramesBefore(nowMs - UNLINKED_RETENTION_MS).forEach { purge(it, "unlinked") }
         val cutoff = nowMs - R3LabSettings.retentionDays(context) * 86_400_000L
         val ready = db.readyFramesOldestFirst()
         ready.filter { it.second < cutoff }.forEach { purge(it.first, "retention_days") }

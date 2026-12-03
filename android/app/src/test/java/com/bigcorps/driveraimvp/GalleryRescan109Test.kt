@@ -34,7 +34,10 @@ class GalleryRescan109Test {
         val deliver = activity.substringAfter("deliver = { result ->")
         assertTrue(deliver.contains("RescanState109.SEM_RESULTADO") && deliver.contains("RescanState109.CONCLUIDA") && deliver.contains("RescanState109.FALHA"))
         // The exclusion lease is still released only by the real worker completion (frozen executor).
-        assertTrue(activity.contains("release = { ScreenshotRescanGateV1.complete() }"))
+        val cleanup = activity.substringAfter("release = {").substringBefore("prepare =")
+        assertTrue(cleanup.contains("nativeTicket?.complete()") && cleanup.contains("ScreenshotRescanGateV1.complete()"))
+        val deadlines = activity.substringAfter("warning = Runnable").substringBefore("executor = executor")
+        assertFalse(deadlines.contains("complete()"))
         assertFalse(activity.substringAfter("override fun onDestroy()").contains("complete()"))
     }
 

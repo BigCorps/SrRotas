@@ -495,9 +495,6 @@ class AiPanel023(context: Context) : LinearLayout(context) {
         ).joinToString(" · ")
     }
 
-    private fun parseEvidenceInstant(value: String?): java.time.Instant? =
-        value?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
-
     private fun addEvidenceDetails(bubble: AssistantBubble, response: BackendClient.AiAnswer) {
         if (response.evidence == null && response.metrics == null && response.limitations.isEmpty()) return
         val detail = LinearLayout(context).apply {
@@ -538,26 +535,24 @@ class AiPanel023(context: Context) : LinearLayout(context) {
             if (response.intent in setOf("REALIZED_EARNINGS", "PROFITABILITY", "BEST_JOURNEY") &&
                 PerformanceDataIssue.hasMissingCoverage(evidence?.optJSONObject("coverage"))
             ) line(PerformanceDataIssue.LINKED_FARE.explanation)
-            when (response.intent) {
-                "ACTUAL_DISTANCE" -> line("Registre o odômetro no início e no fim da jornada.")
-                "COMPLETED_RIDES", "REALIZED_EARNINGS", "BEST_JOURNEY" -> {
-                    val period = evidence?.optJSONObject("period")
-                    val from = parseEvidenceInstant(period?.optString("from"))
-                    val to = parseEvidenceInstant(period?.optString("to"))
-                    val pending = if (from != null && to != null && from < to) {
-                        HistoryReviewStore109.load(context)?.rides.orEmpty().count { ride ->
-                            val occurred = parseEvidenceInstant(ride.occurredAt)
-                            occurred != null && occurred >= from && occurred < to &&
-                                ride.rideStatus == UberCompletedRide026.STATUS_COMPLETED
+            val rides = response.intent in setOf("COMPLETED_RIDES", "REALIZED_EARNINGS", "BEST_JOURNEY", "PROFITABILITY", "PERIOD_SUMMARY")
+            val offers = response.intent in setOf("PERIOD_SUMMARY", "OFFER_QUALITY", "MARKET_QUALITY", "HOUR_PERFORMANCE", "CATEGORY_PERFORMANCE")
+            val period = evidence?.optJSONObject("period")
+            if (rides || offers) PeriodDataEvidenceV1.period(period?.optString("from"), period?.optString("to"))?.let { window ->
+                PeriodDataEvidenceV1.inspect(context, window, offers, rides).forEach { guidance ->
+                    line(guidance.text)
+                    when (guidance.action) {
+                        PeriodDataEvidenceV1.Action.REVIEW ->
+                            detail.addView(UiKit.secondaryButton(context, "Abrir conferência do Histórico") { HistoryReviewActivity109.open(context) })
+                        PeriodDataEvidenceV1.Action.SYNC -> (context as? MainActivity)?.let { activity ->
+                            detail.addView(UiKit.secondaryButton(context, "Sincronizar dados") { activity.requestFullSync(true) })
                         }
-                    } else 0
-                    if (pending > 0) {
-                        line("$pending registro(s) digitalizado(s) do período aguardam conferência no aparelho.")
-                        detail.addView(UiKit.secondaryButton(context, "Abrir conferência do Histórico") {
-                            HistoryReviewActivity109.open(context)
-                        })
+                        PeriodDataEvidenceV1.Action.JOURNEYS, null -> Unit
                     }
                 }
+            }
+            when (response.intent) {
+                "ACTUAL_DISTANCE" -> line("Registre o odômetro no início e no fim da jornada.")
                 "OPERATING_COST", "PROFITABILITY" -> {
                     fun missingMetric(key: String) = metrics.any {
                         it.optString("key") == key && it.has("value") && it.isNull("value")

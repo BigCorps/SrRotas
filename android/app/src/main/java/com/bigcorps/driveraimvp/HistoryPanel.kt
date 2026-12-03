@@ -601,7 +601,34 @@ class HistoryPanel(context: Context) : LinearLayout(context), StatsActions105 {
         val issues = snapshot?.issues ?: emptySet()
         val destination = PerformancePresentation.warningDestination(key, snapshotProblem, issues)
         val action = PerformancePresentation.warningAction(key, snapshotProblem, issues, ::navigatePerformance)
-        showInfo(title, metricExplanation(key, reading)) { panel, dialog ->
+        val current = snapshot
+        val guidance = if (snapshotProblem == null && current != null &&
+            (reading?.display() == "—" || reading?.completeness == "partial") &&
+            (key in PerformanceDataIssue.LINKED_FARE.keys || key == "completed_rides")) {
+            PeriodDataEvidenceV1.period(current.from, current.to)?.let {
+                PeriodDataEvidenceV1.inspect(context, it, offers = false, rides = true)
+            }.orEmpty()
+        } else emptyList()
+        val explanation = (listOf(metricExplanation(key, reading)) + guidance.map { it.text }).joinToString("\n")
+        showInfo(title, explanation) { panel, dialog ->
+            guidance.mapNotNull { it.action }.distinct().forEach { next ->
+                when (next) {
+                    PeriodDataEvidenceV1.Action.REVIEW -> panel.addView(UiKit.secondaryButton(context, "Abrir conferência do Histórico") {
+                        dialog.dismiss()
+                        HistoryReviewActivity109.open(context)
+                    })
+                    PeriodDataEvidenceV1.Action.SYNC -> (context as? MainActivity)?.let { activity ->
+                        panel.addView(UiKit.secondaryButton(context, "Sincronizar dados") {
+                            dialog.dismiss()
+                            activity.requestFullSync(true)
+                        })
+                    }
+                    PeriodDataEvidenceV1.Action.JOURNEYS -> panel.addView(UiKit.secondaryButton(context, "Ver jornadas") {
+                        dialog.dismiss()
+                        navigatePerformance(PerformanceDestination.JOURNEYS)
+                    })
+                }
+            }
             if (destination != null && action != null && canNavigatePerformance(destination)) {
                 panel.addView(UiKit.primaryButton(context, destination.label) {
                     dialog.dismiss()

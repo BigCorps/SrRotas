@@ -72,7 +72,7 @@ class R3LabActivity : Activity() {
         render()
     }
 
-    override fun onResume() { super.onResume(); if (::body.isInitialized) render() }
+    override fun onResume() { super.onResume(); evidenceForeground = true; if (::body.isInitialized) render() }
     override fun onDestroy() { worker.shutdown(); super.onDestroy() }
 
     private fun text(value: String, size: Float = 11f) = SrUi023.body(this, value, size)
@@ -159,7 +159,107 @@ class R3LabActivity : Activity() {
         }
         renderMetrics()
         renderOffers()
+        body.addView(UiKit.margin(UiKit.secondaryButton(this, "Capturas com sinal de oferta") { showUnparsedEvidence() }, top = 8))
         body.addView(UiKit.margin(UiKit.secondaryButton(this, "Exportar diagnóstico do R3 (sem dados pessoais)") { export() }, top = 10))
+    }
+
+    private var evidenceForeground = false
+    private var activeEvidenceDialog: android.app.AlertDialog? = null
+
+    override fun onPause() {
+        evidenceForeground = false
+        activeEvidenceDialog?.dismiss()
+        activeEvidenceDialog = null
+        super.onPause()
+    }
+
+    private fun showUnparsedEvidence() {
+        if (!R3LabGate.mayRetainImage(R3Supervisor.effectiveConsent(this))) {
+            info("Capturas com sinal de oferta", "A consulta requer a autorização de imagens do R3.")
+            return
+        }
+        worker.execute {
+            val frames = runCatching { R3LabDb.get(this).unparsedEvidence(System.currentTimeMillis()) }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (!evidenceForeground || isFinishing || isDestroyed) return@runOnUiThread
+                if (frames.isEmpty()) {
+                    info("Capturas com sinal de oferta", "Nenhuma imagem autorizada está disponível na janela atual de retenção.")
+                } else {
+                    val labels = frames.map { frame ->
+                        val time = java.text.DateFormat.getTimeInstance().format(java.util.Date(frame.capturedAtMs))
+                        "${R3AllowedPackages.platform(frame.sourcePackage) ?: "Plataforma"} · $time · ${frame.frameId.take(8)}"
+                    }.toTypedArray()
+                    android.app.AlertDialog.Builder(this).setTitle("Capturas com sinal de oferta")
+                        .setItems(labels) { _, index -> reviewUnparsed(frames[index].frameId, read = false) }
+                        .setNegativeButton("Voltar", null).show()
+                }
+            }
+        }
+    }
+
+    private fun reviewUnparsed(frameId: String, read: Boolean) {
+        worker.execute {
+            val frame = runCatching {
+                if (!R3LabGate.mayRetainImage(R3Supervisor.effectiveConsent(this))) return@runCatching null
+                R3LabDb.get(this).unparsedEvidence(System.currentTimeMillis(), frameId).singleOrNull()
+            }.getOrNull()
+            val bitmap = frame?.let { capture ->
+                runCatching {
+                    val file = R3EvidenceStore(this).verifiedFile(frameId).first ?: return@runCatching null
+                    com.srrotas.app.VerifiedCaptureSnapshotV1.read(file, capture.sha256.orEmpty()).snapshot?.use { it.decodeBounded() }
+                }.getOrNull()
+            }
+            if (bitmap == null || !R3LabGate.mayRetainImage(R3Supervisor.effectiveConsent(this))) {
+                bitmap?.recycle()
+                runOnUiThread { if (!isFinishing && !isDestroyed) info("Captura indisponível", "Confira o consentimento e a retenção da captura.") }
+                return@execute
+            }
+            if (read) {
+                val message = try {
+                    val ocr = R3Supervisor.replayRecognize(this, bitmap, waitMs = 0)
+                    ocr.fold(
+                        onSuccess = { result ->
+                            val settings = SettingsRepository(this).load()
+                            val offers = if (frame?.sourcePackage == R3AllowedPackages.NINETY_NINE) {
+                                com.srrotas.app.FlexibleDriverOfferParser.parseSpatial(result, "99", frame.sourcePackage,
+                                    "diagnostic-rescan/99", settings, bitmap.width, bitmap.height)
+                            } else {
+                                com.srrotas.app.SpatialOfferParser.parse(result, R3AllowedPackages.UBER, "diagnostic-rescan",
+                                    settings, bitmap.width, bitmap.height)
+                            }
+                            if (offers.isEmpty()) "A releitura não interpretou uma oferta."
+                            else "A releitura interpretou ${offers.size} card(s). Esta conferência não registrou ofertas ou corridas."
+                        },
+                        onFailure = { "O Reader tem prioridade. Tente reler em outro intervalo." },
+                    )
+                } catch (_: Exception) { "Não foi possível interpretar a captura." }
+                finally { bitmap.recycle() }
+                runOnUiThread { if (!isFinishing && !isDestroyed) info("Resultado da releitura", message) }
+                return@execute
+            }
+            runOnUiThread {
+                if (!evidenceForeground || isFinishing || isDestroyed || !R3LabGate.mayRetainImage(R3Supervisor.effectiveConsent(this))) {
+                    bitmap.recycle()
+                    return@runOnUiThread
+                }
+                val image = android.widget.ImageView(this).apply {
+                    contentDescription = "Quadro original com sinal de oferta"
+                    adjustViewBounds = true
+                    maxHeight = UiKit.dp(this@R3LabActivity, 380)
+                    setImageBitmap(bitmap)
+                }
+                val dialog = android.app.AlertDialog.Builder(this)
+                    .setTitle("Captura com sinal de oferta")
+                    .setView(image)
+                    .setPositiveButton("Reler quadro original") { _, _ -> reviewUnparsed(frameId, read = true) }
+                    .setNegativeButton("Voltar", null).create()
+                dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                dialog.setOnDismissListener { image.setImageDrawable(null); bitmap.recycle() }
+                activeEvidenceDialog?.dismiss()
+                activeEvidenceDialog = dialog
+                dialog.show()
+            }
+        }
     }
 
     private fun renderMetrics() {
@@ -235,7 +335,7 @@ class R3LabActivity : Activity() {
                 try {
                     // Exclusividade atômica (issue #6): bloqueia screenshot/OCR ao vivo, espera o que estiver
                     // em voo e roda UM OCR; libera sempre, inclusive em falha/cancelamento.
-                    val text = R3Supervisor.replayRecognize(bmp).getOrElse { return@runCatching "Reprocessamento não executado: ${it.message}" }
+                    val text = R3Supervisor.replayRecognize(this, bmp).getOrElse { return@runCatching "Reprocessamento não executado: ${it.message}" }
                     val settings = SettingsRepository(this).load()
                     val lines = text.textBlocks.flatMap { it.lines }.mapNotNull { l -> l.boundingBox?.let { SpatialOcrLine(DriverOcrNormalizer.sanitize(l.text), it) } }
                     val platform = R3AllowedPackages.platform(pkg) ?: "uber"

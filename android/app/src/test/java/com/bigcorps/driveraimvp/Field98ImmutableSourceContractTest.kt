@@ -74,17 +74,17 @@ class Field98ImmutableSourceContractTest {
 
     @Test fun captureRadarAndRescan18MatchVc97() {
         expectFrozen(linkedMapOf(
-            "MediaProjectionOcrService.kt" to "3e93bdf3afe7ce0cc11869cb84c3130c2e144126",
+            "MediaProjectionOcrService.kt" to "a8c68fbb0d8b07c758639c1bfa29ff7c9a8add07",
             "FieldCaptureLifecycleV1.kt" to "0df9d9dac4038b04d23349fc7883bfdb40e3bfc3",
             "CaptureResilience0311.kt" to "e5fbd645e6bca712972a5f638eabb995110c434e",
             "RadarMapLastEpisodeV1.kt" to "0458c2ead0013791f2d3b52ff81fb5bf43ff7db3",
             // vc107: RadarMiniMapViewV1/RadarMapBitmapSurfaceV1/RadarMapBitmapHealthV1/RadarMapRenderGateV1 removed (no embedded map).
             "RadarContextualClientV1.kt" to "f839140885259dbd80dba6e04041df9ee214a961",
-            "ScreenshotRescanGateV1.kt" to "d63e359b605d3273f1a9557b5b6ab68f347ce474", // reviewed vc102 gallery exception + vc111 journey slot (JourneyRescanSlot111),
+            "ScreenshotRescanGateV1.kt" to "7dbb1e0c79a7f985ce2a13921da66cdca583ee56", // reviewed vc102 gallery exception + vc111 journey slot (JourneyRescanSlot111),
             "ScreenshotRescanExecutionV1.kt" to "385fae576f0f6828a3931f2c9397f5a82940cf55",
             "ScreenshotRescanImageV1.kt" to "f74d70b30029beaaffeb3c5cbb9549d325cd88a4",
-            "PrivateScreenshotIndexV1.kt" to "47425bb9c91b06d3cdab01e36208e137c184b58d",
-            "PrivateScreenshotStore.kt" to "8f759d16b332be906afd662a5a124c39720a3d1c",
+            "PrivateScreenshotIndexV1.kt" to "164b813aec62dd23350e9e66c5f064d18ac9e288",
+            "PrivateScreenshotStore.kt" to "ee537d6ca1fe32bfcb6b85e3810bb62c23b50f85",
             "JourneyStateMachine.kt" to "e1359001392d54b65a035f632019aa1dfd2df0e9",
             "ReportSelection0211.kt" to "dc0b5bbe1b9967e063fe2476f7830a59e5ab279d",
             "RadarContextualFlagsV1.kt" to "9ed2ceb47366282d35399bc6d133e58394932648",

@@ -21,6 +21,10 @@ object ReaderRestart113 {
 
     fun restart(activity: Activity) {
         val app = activity.applicationContext
+        if (com.srrotas.app.NativeOcrOwnershipV1.state(app) != com.srrotas.app.NativeOcrLockV1.State.IDLE) {
+            android.widget.Toast.makeText(activity, "Aguarde o OCR concluir. Se a leitura não voltar, reinicie o aparelho.", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         runCatching { R3LabTelemetry.persist(app, sync = true) }
         // O fallback "OCR travado" desta jornada é desfeito: após o reinício o R3 volta a ser o leitor
         // (o processo novo não tem a tarefa presa). Outros motivos de fallback são preservados.

@@ -25,6 +25,7 @@ data class ReaderHealthInputs(
     val serviceConnected: Boolean,
     val tickAgeMs: Long?,
     val ocrPoisoned: Boolean,
+    val nativeOcrBlocked: Boolean = false,
 )
 
 data class ReaderVerdict(val state: ReaderState, val reason: String) {
@@ -37,6 +38,7 @@ object ReaderHealthRules113 {
     fun evaluate(i: ReaderHealthInputs): ReaderVerdict = when {
         !i.journeyOpen -> ReaderVerdict(ReaderState.NOT_IN_JOURNEY, "no_journey")
         !i.journeyObserving -> ReaderVerdict(ReaderState.PAUSED, "journey_paused")
+        i.nativeOcrBlocked -> ReaderVerdict(ReaderState.NO_READER, "native_ocr_unfinished")
         i.m1ProjectionActive -> ReaderVerdict(ReaderState.ACTIVE_M1, "m1_projection_active")
         i.fallbackActive -> ReaderVerdict(ReaderState.FALLBACK_AWAITING_USER, "fallback_needs_m1_authorization")
         i.r3Effective -> when {

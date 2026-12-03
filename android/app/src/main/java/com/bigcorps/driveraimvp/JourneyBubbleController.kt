@@ -356,15 +356,8 @@ object JourneyBubbleController {
 
         val screenWidthDp = (context.resources.displayMetrics.widthPixels / context.resources.displayMetrics.density).toInt()
         val railReserve = if (messagesOpen) 54 else 0
-        val usable = (screenWidthDp - 16 - railReserve).coerceAtLeast(238)
-        val panelWidthDp = when (prefs.panelDensity()) {
-            JourneyUiPreferences.PanelDensity.COMPACT -> min(224, (screenWidthDp - 16 - railReserve).coerceAtLeast(1))
-            JourneyUiPreferences.PanelDensity.NORMAL -> min(252, usable)
-            JourneyUiPreferences.PanelDensity.SPACIOUS -> when (settings.hudCardSize.lowercase(Locale.ROOT)) {
-                "large" -> min(336, usable.coerceAtLeast(300))
-                else -> min(286, usable.coerceAtLeast(260))
-            }
-        }
+        val panelWidthDp = panelWidthFor(prefs.panelDensity(), screenWidthDp, railReserve,
+            settings.hudCardSize.equals("large", ignoreCase = true))
         detail?.layoutParams = (detail?.layoutParams as? LinearLayout.LayoutParams)?.apply {
             width = UiKit.dp(context, panelWidthDp)
         }
@@ -849,17 +842,26 @@ object JourneyBubbleController {
         return box
     }
 
-    private fun routeActions(
+    internal fun panelWidthFor(density: JourneyUiPreferences.PanelDensity, widthDp: Int, railReserveDp: Int, large: Boolean): Int {
+        val preferred = when (density) {
+            JourneyUiPreferences.PanelDensity.COMPACT -> 224
+            JourneyUiPreferences.PanelDensity.NORMAL -> 252
+            JourneyUiPreferences.PanelDensity.SPACIOUS -> if (large) 336 else 286
+        }
+        return min(preferred, (widthDp - 16 - railReserveDp).coerceAtLeast(1))
+    }
+
+    internal fun routeActions(
         context: Context,
         pickupIntent: Intent?,
         destinationIntent: Intent?,
         combinedIntent: Intent?,
+        layoutWidth: Int = panel?.layoutParams?.width ?: 0,
     ): View {
         val density = JourneyUiPreferences(context).panelDensity()
-        val layoutWidth = panel?.layoutParams?.width ?: 0
-        val useTwoColumns = density == JourneyUiPreferences.PanelDensity.NORMAL ||
-            (density == JourneyUiPreferences.PanelDensity.COMPACT &&
-                context.resources.configuration.fontScale <= 1.15f && layoutWidth >= UiKit.dp(context, 196))
+        val fontScale = context.resources.configuration.fontScale
+        val stack = layoutWidth < UiKit.dp(context, 196) || fontScale > 1.15f
+        val useTwoColumns = !stack && density != JourneyUiPreferences.PanelDensity.SPACIOUS
 
         fun button(
             label: String,
@@ -918,10 +920,10 @@ object JourneyBubbleController {
                         topMargin = panelDp(context, 6, 4)
                     },
                 )
-            } else if (density == JourneyUiPreferences.PanelDensity.COMPACT) {
-                addView(button("BUSCAR", pickupIntent, true))
-                addView(UiKit.margin(button("DESTINO", destinationIntent, false), top = 4))
-                addView(UiKit.margin(button("BUSCA + DESTINO", combinedIntent, false), top = 4))
+            } else if (stack) {
+                addView(button("BUSCAR", pickupIntent, true).apply { minHeight = UiKit.dp(context, 48) })
+                addView(UiKit.margin(button("DESTINO", destinationIntent, false).apply { minHeight = UiKit.dp(context, 48) }, top = 4))
+                addView(UiKit.margin(button("BUSCA + DESTINO", combinedIntent, false).apply { minHeight = UiKit.dp(context, 48) }, top = 4))
             } else {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL

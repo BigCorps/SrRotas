@@ -163,7 +163,7 @@ class OfferRescanActivityV1 : Activity() {
         // vc108: este processo sobrevive ao fim da jornada; sem recarregar, o bloqueio antigo
         // ("Jornada ativa") ficava preso na tela até o processo morrer.
         RescanProcessStateV108.reload(this)
-        val precheck = ScreenshotRescanGateV1.precheck(this)
+        val precheck = ScreenshotRescanGateV1.precheck(this, slotNonce)
         val block = if (precheck == null && journeyActive() && !JourneyRescanSlot111.grantValidFor(this, slotNonce))
             ScreenshotRescanBlockV1.JOURNEY else precheck
         if (block != null && !operation && state != RescanState109.BLOQUEADA) setState(RescanState109.BLOQUEADA, block.name)
@@ -213,8 +213,8 @@ class OfferRescanActivityV1 : Activity() {
         val nonce = java.util.UUID.randomUUID().toString()
         slotNonce = nonce; slotPolls = 0
         RescanTrace109.record(this, RescanState109.BLOQUEADA.name, "slot_requested")
-        status.text = "Pedindo uma pausa curta da leitura oficial…"
-        runCatching { JourneyRescanSlot111.request(this, nonce) }.onFailure { slotNonce = null; status.text = "Não foi possível pedir a pausa. Tente novamente." }
+        status.text = "Aguardando um intervalo da leitura oficial…"
+        runCatching { JourneyRescanSlot111.request(this, nonce) }.onFailure { slotNonce = null; status.text = "Não foi possível solicitar a releitura. Tente novamente." }
         main.postDelayed(pollSlot, 250L)
     }
 
@@ -232,7 +232,7 @@ class OfferRescanActivityV1 : Activity() {
                 slotNonce = null
                 val denial = runCatching { JourneyRescanSlot111.Denial.valueOf(slot.reason.orEmpty()) }.getOrNull()
                 RescanTrace109.record(this, RescanState109.BLOQUEADA.name, "slot_denied_${slot.reason}")
-                if (denial != JourneyRescanSlot111.Denial.DISABLED && bitmap != null) { queued = true; bitmap?.let(::savePending) }
+                if (denial != JourneyRescanSlot111.Denial.DISABLED && denial != JourneyRescanSlot111.Denial.OCR_UNCERTAIN && bitmap != null) { queued = true; bitmap?.let(::savePending) }
                 notice = "Imagem pendente. " + (denial?.message ?: "Releitura indisponível agora.")
                 refreshSafety()
             }
@@ -326,14 +326,30 @@ class OfferRescanActivityV1 : Activity() {
         val app = applicationContext
         val weak = WeakReference(this)
         val grantNonce = slotNonce
+        val requestJourney = SettingsRepository(app).currentJourneyId()
+        var nativeTicket: NativeOcrLockV1.Ticket? = null
         val originalIs99 = verifiedOriginalOnly && original?.sourcePackage == AppSignals.NINETY_NINE_PACKAGE
         val blocked = ScreenshotRescanExecutionV1.submit(
             acquire = {
                 RescanProcessStateV108.reload(this)
                 if (journeyActive() && !JourneyRescanSlot111.grantValidFor(this, grantNonce)) ScreenshotRescanBlockV1.JOURNEY
-                else ScreenshotRescanGateV1.acquire(this)
+                else {
+                    val gate = ScreenshotRescanGateV1.acquire(this, grantNonce)
+                    if (gate != null) gate else {
+                        nativeTicket = NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.RESCAN)
+                        if (nativeTicket != null) null else {
+                            ScreenshotRescanGateV1.complete()
+                            if (NativeOcrOwnershipV1.state(app) == NativeOcrLockV1.State.UNCERTAIN)
+                                ScreenshotRescanBlockV1.NATIVE_UNCERTAIN else ScreenshotRescanBlockV1.OTHER_OCR
+                        }
+                    }
+                }
             },
-            release = { ScreenshotRescanGateV1.complete() },
+            release = {
+                nativeTicket?.complete()
+                ScreenshotRescanGateV1.complete()
+                grantNonce?.let { runCatching { JourneyRescanSlot111.release(app, it) } }
+            },
             prepare = { SettingsRepository(app).load() },
             transfer = {
                 // Transfer first: destruction must never recycle the worker's input.
@@ -351,16 +367,24 @@ class OfferRescanActivityV1 : Activity() {
                 hardTimeout = Runnable {
                     setState(RescanState109.FALHA, "ui_timeout_60s")
                     status.text = "A leitura excedeu 60 s. O OCR nativo ainda pode estar ocupado: novas leituras ficam bloqueadas até ele terminar. " +
-                        "Se continuar assim, feche o app pelas configurações do Android e tente de novo. (Diagnóstico: rescan_trace_109)"
+                        "A captura continua amostrando. Se o OCR nunca concluir, reinicie o aparelho para voltar a interpretar ofertas. (Diagnóstico: rescan_trace_109)"
                 }.also { main.postDelayed(it, 60_000L) }
             },
             executor = executor,
             work = { settings ->
-                val print = RescanSupplementV108.fingerprint(image)
+                RescanProcessStateV108.reload(app)
+                check(requestJourney == SettingsRepository(app).currentJourneyId() &&
+                    ScreenshotRescanGateV1.nativeStartBlock(app, grantNonce) == null) { "rescan_authorization_expired" }
                 val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                try {
+                val text = try {
                     val task = recognizer.process(InputImage.fromBitmap(image,0))
-                    val text = ScreenshotRescanExecutionV1.awaitCompletion { Tasks.await(task) }
+                    ScreenshotRescanExecutionV1.awaitCompletion { Tasks.await(task) }
+                } finally {
+                    runCatching { recognizer.close() }
+                    nativeTicket?.complete()
+                }
+                val print = RescanSupplementV108.fingerprint(image)
+                run {
                     RescanTrace109.record(app, RescanState109.PROCESSANDO.name, "ocr_done_${text.text.length}")
                     val offers = if (originalIs99) {
                         FlexibleDriverOfferParser.parseSpatial(
@@ -386,13 +410,11 @@ class OfferRescanActivityV1 : Activity() {
                         OfferDropDiagnosis109.diagnose(OfferSpatialIsolation0221.lines(text), settings)
                     }.getOrNull() else null
                     offers.singleOrNull() to print
-                } finally { recognizer.close() }
+                }
             },
             dispose = { image.recycle() },
             deliver = { result -> main.post {
                 val activity = weak.get()
-                // vc111: devolve a janela ao Reader oficial assim que o OCR da releitura termina.
-                grantNonce?.let { runCatching { JourneyRescanSlot111.release(app, it) } }
                 if (activity?.slotNonce == grantNonce) activity?.slotNonce = null
                 if(activity != null && !activity.destroyed) {
                     activity.warning?.let(main::removeCallbacks); activity.warning = null
@@ -416,7 +438,16 @@ class OfferRescanActivityV1 : Activity() {
                 }
             }; Unit },
         )
-        if(blocked != null) { releaseSlot(); setState(RescanState109.BLOQUEADA, "submit_${blocked.name}"); refreshSafety() }
+        if (blocked != null) {
+            releaseSlot()
+            notice = blocked.message
+            if (blocked == ScreenshotRescanBlockV1.OTHER_OCR && journeyActive()) {
+                queued = true
+                savePending(image)
+            }
+            setState(RescanState109.BLOQUEADA, "submit_${blocked.name}")
+            refreshSafety()
+        }
         else clearPending()
     }
 

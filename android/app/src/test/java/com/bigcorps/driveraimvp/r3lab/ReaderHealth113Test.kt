@@ -113,12 +113,12 @@ class ReaderHealth113Test {
         assertEquals(1, app.getSharedPreferences("reader_health_113", 0).getInt("service_connected_count", 0))
     }
 
-    @Test fun permanentlyStuckOcrIsStalledAndAsksForForceStopButPoisonDiesWithTheProcess() {
+    @Test fun stuckR3SuggestsDeviceRestartAndItsProcessLocalHealthFlagResets() {
         ReaderHeartbeat113.setPoisoned(app, true)
         val v = eval(inputs(poisoned = ReaderHeartbeat113.persistedPoisoned(app)))
         assertEquals(ReaderState.R3_STALLED, v.state); assertEquals("ocr_stuck_restart_required", v.reason)
-        assertTrue(ReaderHealthMonitor113.message(v).contains("travou"))
-        ReaderHeartbeat113.resetMemoryForTest() // Forçar parada: a Task morta não sobrevive ao processo
+        assertTrue(ReaderHealthMonitor113.message(v).contains("reinicie o aparelho"))
+        ReaderHeartbeat113.resetMemoryForTest() // Only the local R3 flag resets. The native ownership journal survives.
         assertFalse(ReaderHeartbeat113.persistedPoisoned(app))
         assertNotNull(app.getSharedPreferences("reader_health_113", 0).getLong("ocr_stuck_at", 0L).takeIf { it > 0 })
     }
@@ -219,7 +219,9 @@ class ReaderHealth113Test {
         assertTrue(manifest.contains("ReaderRestartActivity113\" android:exported=\"false\" android:process=\":restart113\""))
         assertTrue("restart process boots nothing", src("SrRotasApplication.kt").contains("if (isRestartProcess) return"))
         val act = src("r3lab/ReaderHealthMonitor113.kt").substringAfter("inputs.ocrPoisoned ->").substringBefore("!inputs.serviceConfigured")
-        assertTrue("restart only by explicit tap", act.contains("ReaderRestart113.restart(this)"))
+        assertFalse("stuck OCR does not offer a process kill as recovery", act.contains("ReaderRestart113.restart(this)"))
+        assertTrue(act.contains("reinicie o aparelho"))
+        assertTrue(restart.contains("NativeOcrOwnershipV1.state(app)"))
     }
 
     @Test fun restartAfterStuckOcrBringsR3BackButKeepsOtherFallbacks() {

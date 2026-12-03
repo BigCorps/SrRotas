@@ -54,20 +54,27 @@ object PrivateScreenshotStore {
         }
     }
 
-    private fun savePrivate(context: Context, bitmap: Bitmap, offer: RideOffer) {
+    @Synchronized private fun savePrivate(context: Context, bitmap: Bitmap, offer: RideOffer) {
         runCatching {
             val folder = privateDir(context)
-            val savedFile = File(folder, fileName(offer))
-            FileOutputStream(savedFile).use {
-                check(bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it)) {
-                    "Falha ao compactar screenshot privado"
+            val savedFile = File(folder, "${java.util.UUID.randomUUID()}_${fileName(offer)}")
+            val staging = File(folder, savedFile.name + ".tmp")
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            try {
+                java.security.DigestOutputStream(FileOutputStream(staging), digest).use {
+                    check(bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it)) {
+                        "Falha ao compactar screenshot privado"
+                    }
                 }
-            }
+                check(staging.renameTo(savedFile)) { "Falha ao finalizar screenshot privado" }
+            } finally { staging.delete() }
+            val sha256 = if (offer.captureMethod.startsWith("media-projection"))
+                digest.digest().joinToString("") { "%02x".format(it) } else null
             folder.listFiles()
                 ?.sortedByDescending { it.lastModified() }
                 ?.drop(MAX_PRIVATE_FILES)
                 ?.forEach(File::delete)
-            PrivateScreenshotIndexV1.saved(context, offer.localId, savedFile)
+            PrivateScreenshotIndexV1.saved(context, offer.localId, savedFile, sha256)
         }.onFailure {
             LocalLog.append(context, "Falha ao salvar captura privada: ${it.message}")
         }

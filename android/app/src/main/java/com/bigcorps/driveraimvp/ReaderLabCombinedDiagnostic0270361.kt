@@ -68,10 +68,11 @@ object ReaderLabCombinedDiagnostic0270361 {
                 put("state", com.srrotas.app.r3lab.R3LabTelemetry.state)
                 put("last_block", com.srrotas.app.r3lab.R3LabTelemetry.lastBlock)
                 put("counters", JSONObject(com.srrotas.app.r3lab.R3LabTelemetry.snapshot()))
+                put("pipeline", com.srrotas.app.r3lab.R3LabTelemetry.progressJson())
                 put("note", "Contadores de quadros/candidatos não são contagens de ofertas reais.")
             }
         }.getOrElse { JSONObject().put("error", it.javaClass.simpleName) })
-        base.put("journey_rescan_111",OfficialOcrHold111.toJson())
+        base.put("journey_rescan_111",JourneyRescanSlot111.diagnostic(context))
         base.put("reader_evidence_111",ReaderEvidence111.toJson(context))
         base.put("known_sample_110",KnownSample110.toJson(context))
         return base.toString(2)
