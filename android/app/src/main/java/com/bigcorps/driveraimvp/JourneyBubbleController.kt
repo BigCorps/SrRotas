@@ -235,6 +235,10 @@ object JourneyBubbleController {
             contentDescription = "Abrir menu do Sr. Rotas"
         }
         column.addView(icon)
+        column.addView(SrUi023.pill(context, "Leitura limitada", "warn").apply {
+            tag = "reader_health_notice"
+            visibility = View.GONE
+        })
 
         val detail = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -356,24 +360,16 @@ object JourneyBubbleController {
 
         val screenWidthDp = (context.resources.displayMetrics.widthPixels / context.resources.displayMetrics.density).toInt()
         val railReserve = if (messagesOpen) 54 else 0
-        val usable = (screenWidthDp - 16 - railReserve).coerceAtLeast(238)
-        val compactPanel = prefs.compactPanel()
-        val panelWidthDp = if (compactPanel) {
-            min(252, usable)
-        } else {
-            when (settings.hudCardSize.lowercase(Locale.ROOT)) {
-                "large" -> min(336, usable.coerceAtLeast(300))
-                else -> min(286, usable.coerceAtLeast(260))
-            }
-        }
+        val panelWidthDp = panelWidthFor(prefs.panelDensity(), screenWidthDp, railReserve,
+            settings.hudCardSize.equals("large", ignoreCase = true))
         detail?.layoutParams = (detail?.layoutParams as? LinearLayout.LayoutParams)?.apply {
             width = UiKit.dp(context, panelWidthDp)
         }
         detail?.setPadding(
-            panelDp(context, normal = 12, compact = 8),
-            panelDp(context, normal = 10, compact = 6),
-            panelDp(context, normal = 12, compact = 8),
-            panelDp(context, normal = 11, compact = 7),
+            panelDp(context, normal = 12, compact = 8, dense = 5),
+            panelDp(context, normal = 10, compact = 6, dense = 4),
+            panelDp(context, normal = 12, compact = 8, dense = 5),
+            panelDp(context, normal = 11, compact = 7, dense = 4),
         )
         detail?.alpha = prefs.windowOpacityPercent() / 100f
 
@@ -404,6 +400,12 @@ object JourneyBubbleController {
         } else {
             "Sr. Rotas: nenhuma corrida em andamento. Abrir menu."
         }
+        val health = com.srrotas.app.r3lab.ReaderHealthMonitor113.noticeText(com.srrotas.app.r3lab.ReaderHealthMonitor113.last)
+        mainColumn?.findViewWithTag<View>("reader_health_notice")?.apply {
+            visibility = if (health == null) View.GONE else View.VISIBLE
+            contentDescription = health
+        }
+        if (health != null) icon.contentDescription = "${icon.contentDescription} $health"
         detail?.background = UiKit.rounded(context, surface, 20, line, 1)
         railHost?.layoutParams = (railHost?.layoutParams as? LinearLayout.LayoutParams)?.apply {
             topMargin = UiKit.dp(context, prefs.sizeDp() + 6)
@@ -449,12 +451,13 @@ object JourneyBubbleController {
         val prefs = JourneyUiPreferences(context)
         val settings = SettingsRepository(context).load()
         return listOf(
-            prefs.enabled(), prefs.offerCount(), prefs.textSize(), prefs.compactPanel(),
+            prefs.enabled(), prefs.offerCount(), prefs.textSize(), prefs.panelDensity(),
             prefs.sizeDp(), prefs.opacityPercent(), prefs.windowOpacityPercent(), prefs.windowThemeMode(), settings.hudCardSize,
             settings.hudTheme, settings.hudFontSize, settings.colorBlindMode,
             prefs.position().first, prefs.position().second, messagesOpen,
             JourneyCoordinator.snapshot(context).isDoingRide,
             MessagePresetStore023.syncedAt(context),
+            com.srrotas.app.r3lab.ReaderHealthMonitor113.last?.reason,
             viewportSize(context).first,
             viewportSize(context).second,
         ).joinToString("|")
@@ -463,6 +466,9 @@ object JourneyBubbleController {
     private fun rebuildPanel(context: Context) {
         val holder = panel ?: return
         holder.removeAllViews()
+        com.srrotas.app.r3lab.ReaderHealthMonitor113.noticeText(com.srrotas.app.r3lab.ReaderHealthMonitor113.last)?.let { health ->
+            holder.addView(UiKit.margin(UiKit.body(context, health, 11f), bottom = 7))
+        }
         val p = UiKit.palette(context)
         val snapshot = JourneyCoordinator.snapshot(context)
         val prefs = JourneyUiPreferences(context)
@@ -803,6 +809,12 @@ object JourneyBubbleController {
             },
         )
 
+        // BR-16: explicit shortcut for this card, not the most recent screenshot.
+        box.addView(UiKit.margin(UiKit.secondaryButton(context, "Ver captura original") {
+            collapse()
+            OfferRescanActivityV1.openOriginal(context, offer.localId)
+        }, top = panelDp(context, 6, 4)))
+
         val deepOpen = deepExpandedOfferId == offer.localId
         box.addView(
             TextView(context).apply {
@@ -844,13 +856,26 @@ object JourneyBubbleController {
         return box
     }
 
-    private fun routeActions(
+    internal fun panelWidthFor(density: JourneyUiPreferences.PanelDensity, widthDp: Int, railReserveDp: Int, large: Boolean): Int {
+        val preferred = when (density) {
+            JourneyUiPreferences.PanelDensity.COMPACT -> 224
+            JourneyUiPreferences.PanelDensity.NORMAL -> 252
+            JourneyUiPreferences.PanelDensity.SPACIOUS -> if (large) 336 else 286
+        }
+        return min(preferred, (widthDp - 16 - railReserveDp).coerceAtLeast(1))
+    }
+
+    internal fun routeActions(
         context: Context,
         pickupIntent: Intent?,
         destinationIntent: Intent?,
         combinedIntent: Intent?,
+        layoutWidth: Int = panel?.layoutParams?.width ?: 0,
     ): View {
-        val compact = JourneyUiPreferences(context).compactPanel()
+        val density = JourneyUiPreferences(context).panelDensity()
+        val fontScale = context.resources.configuration.fontScale
+        val stack = layoutWidth < UiKit.dp(context, 196) || fontScale > 1.15f
+        val useTwoColumns = !stack && density != JourneyUiPreferences.PanelDensity.SPACIOUS
 
         fun button(
             label: String,
@@ -870,7 +895,7 @@ object JourneyBubbleController {
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
 
-            if (compact) {
+            if (useTwoColumns) {
                 val firstRow = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -909,6 +934,10 @@ object JourneyBubbleController {
                         topMargin = panelDp(context, 6, 4)
                     },
                 )
+            } else if (stack) {
+                addView(button("BUSCAR", pickupIntent, true).apply { minHeight = UiKit.dp(context, 48) })
+                addView(UiKit.margin(button("DESTINO", destinationIntent, false).apply { minHeight = UiKit.dp(context, 48) }, top = 4))
+                addView(UiKit.margin(button("BUSCA + DESTINO", combinedIntent, false).apply { minHeight = UiKit.dp(context, 48) }, top = 4))
             } else {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1201,9 +1230,14 @@ object JourneyBubbleController {
         context: Context,
         normal: Int,
         compact: Int,
+        dense: Int = compact,
     ): Int = UiKit.dp(
         context,
-        if (JourneyUiPreferences(context).compactPanel()) compact else normal,
+        when (JourneyUiPreferences(context).panelDensity()) {
+            JourneyUiPreferences.PanelDensity.SPACIOUS -> normal
+            JourneyUiPreferences.PanelDensity.NORMAL -> compact
+            JourneyUiPreferences.PanelDensity.COMPACT -> dense
+        },
     )
 
     private fun divider(context: Context): View = View(context).apply {

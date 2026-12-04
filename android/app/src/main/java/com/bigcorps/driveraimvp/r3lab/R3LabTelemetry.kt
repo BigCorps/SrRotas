@@ -24,6 +24,23 @@ object R3LabTelemetry {
     @Volatile private var sessionStartBattery = -1
     @Volatile private var loaded = false
 
+    internal enum class Stage { CAPTURE, DETECTION, OCR, PARSER, PERSISTENCE }
+    private data class Progress(val stage: Stage, val at: Long, val lastOcrOk: Long)
+    @Volatile private var progress: Progress? = null
+
+    @Synchronized internal fun progress(stage: Stage, ocrOk: Boolean = false) {
+        val now = System.currentTimeMillis()
+        progress = Progress(stage, now, if (ocrOk) now else progress?.lastOcrOk ?: 0L)
+    }
+
+    internal fun progressJson(): JSONObject = JSONObject().apply {
+        val p = progress ?: return@apply
+        val now = System.currentTimeMillis()
+        put("stage", p.stage.name)
+        if (p.at in 1..now) put("stage_age_ms", now - p.at)
+        if (p.lastOcrOk in 1..now) put("last_ocr_ok_age_ms", now - p.lastOcrOk)
+    }
+
     fun count(key: String, n: Long = 1) { counters.merge(key.take(80), n, Long::plus) }
     fun latency(key: String, ms: Long) {
         val q = latencies.getOrPut(key) { ArrayDeque() }
@@ -44,16 +61,20 @@ object R3LabTelemetry {
         runCatching {
             val j = JSONObject(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("counters", "{}") ?: "{}")
             j.keys().forEach { k -> counters.merge(k, j.getLong(k), Long::plus) }
+            val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (progress == null) progress = Progress(Stage.valueOf(p.getString("stage", "").orEmpty()),
+                p.getLong("stage_at", 0L), p.getLong("last_ocr_ok_at", 0L))
         }
     }
 
     fun persist(context: Context, sync: Boolean = false) {
         val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("counters", JSONObject(counters.toMap()).toString())
+        progress?.let { e.putString("stage", it.stage.name).putLong("stage_at", it.at).putLong("last_ocr_ok_at", it.lastOcrOk) }
         if (sync) e.commit() else e.apply()
     }
 
     fun reset(context: Context) {
-        counters.clear(); latencies.clear()
+        counters.clear(); latencies.clear(); progress = null
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         startSession(context)
     }
@@ -78,7 +99,7 @@ object R3LabTelemetry {
         val sessionMin = if (sessionStartElapsed > 0) (SystemClock.elapsedRealtime() - sessionStartElapsed) / 60_000.0 else 0.0
         return JSONObject().put("schema", "sr-r3-lab-diagnostic-1").put("build", buildLabel).put("api", android.os.Build.VERSION.SDK_INT)
             .put("device", android.os.Build.MODEL).put("mode", R3LabSettings.mode(context)).put("state", state).put("last_block", lastBlock)
-            .put("counters", JSONObject(snapshot()))
+            .put("counters", JSONObject(snapshot())).put("pipeline", progressJson())
             .put("latency_ms", JSONObject().apply {
                 listOf("screenshot", "ocr", "frame_to_observation").forEach { k ->
                     put(k, JSONObject().put("p50", percentile(k, 0.5)).put("p95", percentile(k, 0.95)))

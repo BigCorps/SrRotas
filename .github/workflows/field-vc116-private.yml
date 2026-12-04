@@ -1,0 +1,111 @@
+name: Field vc116 encrypted operational release
+
+on:
+  workflow_call:
+    inputs:
+      approved_sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'BigCorps/SrRotas' && github.ref == 'refs/heads/integration/field-vc115-issue-32'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SR_RELEASE_EXPECTED_VERSION: '116'
+      SR_RELEASE_CODE_SHA: ${{ github.sha }}
+      ONESIGNAL_APP_ID: ${{ vars.ONESIGNAL_APP_ID }}
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require exact approved revision
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ && "$APPROVED_SHA" == "$SR_RELEASE_CODE_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$APPROVED_SHA" ]]
+          git merge-base --is-ancestor 55cbfbbaafd1c9e8a2a6d3ee534c5ae25dae8157 HEAD
+          grep -Fq 'applicationId="com.srrotas.app";minSdk=26;targetSdk=36;versionCode=116;versionName="0.33.39-field"' app/build.gradle.kts
+          bash scripts/check-architecture.sh
+      - name: Require recipient encryption before any build
+        env:
+          FIELD116_RECIPIENT_CERT_PEM: ${{ secrets.FIELD116_RECIPIENT_CERT_PEM }}
+        run: |
+          set -euo pipefail
+          test -n "$FIELD116_RECIPIENT_CERT_PEM" || { echo "::error::Configure FIELD116_RECIPIENT_CERT_PEM first"; exit 1; }
+          umask 077
+          printf '%s\n' "$FIELD116_RECIPIENT_CERT_PEM" > "$RUNNER_TEMP/srrotas-vc116-recipient.pem"
+          openssl x509 -in "$RUNNER_TEMP/srrotas-vc116-recipient.pem" -noout -checkend 0
+          printf '%s' 'encryption preflight' | openssl cms -encrypt -binary -aes-256-gcm -outform DER             -out /dev/null "$RUNNER_TEMP/srrotas-vc116-recipient.pem"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+      - run: sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Compile and test both variants
+        run: gradle --no-daemon :app:compileDebugKotlin :app:compileR3labKotlin :app:testDebugUnitTest :app:testR3labUnitTest --stacktrace
+      - name: Preserve regression results
+        if: always()
+        run: |
+          mkdir -p app/build/field116-regressions
+          for suite in testDebugUnitTest testR3labUnitTest; do
+            if [ -d "app/build/test-results/$suite" ]; then
+              cp -R "app/build/test-results/$suite" app/build/field116-regressions/
+            fi
+          done
+      - name: Synthetic UI evidence
+        run: gradle --no-daemon :app:testDebugUnitTest -PqaScreenshots --tests '*RadarTwoTabsQa105Test' --tests '*Vc109VisualQa105Test' --stacktrace
+      - name: Sign, verify and encrypt one operational APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SR_REQUIRE_STABLE_SIGNING: 'true'
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
+          umask 077
+          export KEYSTORE_PATH="$RUNNER_TEMP/srrotas-field-vc116.jks"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          fingerprint=$(keytool -exportcert -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d ' ' -f 1)
+          test "$fingerprint" = cc4476c4eb3ac725b692914488282f0ac70a83b3682ca6b7ac0f841f9de2117c
+          gradle --no-daemon :app:assembleRelease --stacktrace
+          bash scripts/verify-field-release.sh
+          tar -czf - -C app/build/outputs/apk/release app-release.apk app-release.apk.sha256             release-verification.json field-signing-certificate.txt apk-badging.txt |
+            openssl cms -encrypt -binary -aes-256-gcm -outform DER               -out "$RUNNER_TEMP/srrotas-field-vc116.cms" "$RUNNER_TEMP/srrotas-vc116-recipient.pem"
+      - name: Upload encrypted delivery only
+        uses: actions/upload-artifact@v4
+        with:
+          name: sr-rotas-field-vc116-encrypted
+          path: ${{ runner.temp }}/srrotas-field-vc116.cms
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sr-rotas-field-vc116-tests-and-synthetic-ui
+          path: |
+            android/app/build/field116-regressions/
+            android/app/build/qa-vc105/
+          if-no-files-found: warn
+          retention-days: 14

@@ -35,6 +35,10 @@ class SettingsPanel027037(context: Context) : ScrollView(context) {
     fun refresh() {
         body.removeAllViews()
         val p = SrUi023.palette(context)
+        addSection("Operação")
+        addTile("Jornada e permissões", "Acessos, captura e configuração inicial", R.drawable.sr23_ic_route, p.teal) {
+            (context as? MainActivity)?.openJourneyAndPermissions()
+        }
         val lab = ReaderLab027036.snapshot(context)
         body.addView(SrUi023.card(context, 13, 15).apply {
             addView(SrUi023.title(context, "Leitor de ofertas", 14f))
@@ -50,26 +54,20 @@ class SettingsPanel027037(context: Context) : ScrollView(context) {
                 ),
             )
 
-            addView(
-                UiKit.margin(
-                    SrUi023.body(
-                        context,
-                        "M1 ${lab.m1Seen} (${lab.m1Complete} core completo) · M2 ${lab.m2Seen} (${lab.m2Complete} core completo) · pareadas ${lab.matched}",
-                        9.5f,
-                    ),
-                    top = 5,
-                ),
-            )
             // vc112: leitor principal R3 (Acessibilidade) × M1 forçado, aviso, imagens e diagnóstico.
             addView(UiKit.margin(SrUi023.body(context, com.srrotas.app.r3lab.R3Mode.statusText(context), 10f), top = 5))
             addView(UiKit.margin(UiKit.primaryButton(context, "Leitor principal: R3 / M1") {
                 context.startActivity(Intent(context, com.srrotas.app.r3lab.R3LabActivity::class.java))
             }, top = 8))
-            addView(UiKit.margin(UiKit.secondaryButton(context, "Laboratório: M1 / Comparativo / M2") { showReaderMode() }, top = 8))
         })
 
-        addTile("Jornada e permissões", "Acessos, captura e configuração inicial", R.drawable.sr23_ic_route, p.teal) {
-            (context as? MainActivity)?.openJourneyAndPermissions()
+        addTile("Plataformas", "Uber homologado para o teste atual", R.drawable.sr23_ic_route, p.teal) { showPlatforms() }
+        addTile("Notificações", "Alertas, resumos e avisos", R.drawable.sr23_ic_bell, p.red) {
+            (context as? MainActivity)?.showNotifications()
+        }
+        addSection("Visual e HUD")
+        addTile("Aparência", "Claro, Escuro ou Automático", R.drawable.sr23_ic_sun_moon, p.orange) {
+            (context as? MainActivity)?.showAppearanceOnly()
         }
         addTile("Janela flutuante", "Tamanho, opacidade, tema, assistente e mensagens", R.drawable.sr23_ic_sliders, p.blue) {
             context.startActivity(Intent(context, FloatingWindowSettingsActivity027034::class.java))
@@ -80,34 +78,73 @@ class SettingsPanel027037(context: Context) : ScrollView(context) {
         addTile("Probabilidade de novas corridas", "Sinal histórico de continuidade exibido no HUD", R.drawable.sr23_ic_route, p.purple) {
             showDestinationContinuity()
         }
-        addTile("Plataformas", "Uber homologado para o teste atual", R.drawable.sr23_ic_route, p.teal) { showPlatforms() }
+        addSection("Financeiro")
+        addTile("Perfil de custos", "Veículo, combustível e despesas de trabalho", R.drawable.sr23_ic_sliders, p.purple) {
+            context.startActivity(Intent(context, CostProfileActivity::class.java))
+        }
+
+        addSection("Digitalização e capturas")
         addTile("Digitalização", "Ferramentas manuais de captura e histórico Uber", R.drawable.sr23_ic_camera, p.blue) {
             context.startActivity(Intent(context, UberDigitizationActivity026::class.java))
-        }
-        addTile("Aparência", "Claro, Escuro ou Automático", R.drawable.sr23_ic_sun_moon, p.orange) {
-            (context as? MainActivity)?.showAppearanceOnly()
-        }
-        addTile("Notificações", "Alertas, resumos e avisos", R.drawable.sr23_ic_bell, p.red) {
-            (context as? MainActivity)?.showNotifications()
         }
         addTile("Screenshots das ofertas", "Backup visual local das ofertas reconhecidas", R.drawable.sr23_ic_camera, p.blue) {
             showScreenshotSetting()
         }
+        addTile("Releitura experimental na jornada", "Desativada por padrão. Pode atrasar a leitura de novas ofertas.", R.drawable.sr23_ic_camera, p.blue) {
+            val enabled = ScreenshotRescanGateV1.journeyExperimentEnabled(context)
+            AlertDialog.Builder(context)
+                .setTitle("Releitura experimental na jornada")
+                .setMessage("Durante uma releitura, o Reader pode perder ofertas que aparecem por pouco tempo. A visualização das capturas continua disponível.")
+                .setNegativeButton("Voltar", null)
+                .setPositiveButton(if (enabled) "Desativar" else "Ativar experimento") { _, _ ->
+                    val saved = ScreenshotRescanGateV1.setJourneyExperiment(context, !enabled)
+                    android.widget.Toast.makeText(context,
+                        if (!saved) "Não foi possível alterar a configuração."
+                        else if (enabled) "Releitura na jornada desativada." else "Releitura experimental ativada.",
+                        android.widget.Toast.LENGTH_SHORT).show()
+                }.show()
+        }
+        addSection("Dados")
         addTile("Dados e sincronização", "Sincronizar preferências e dados pendentes", R.drawable.sr23_ic_cloud_sync, p.teal) {
             (context as? MainActivity)?.requestFullSync(true)
         }
-        addTile("Diagnóstico de leitura", "Exporta M1, M2, watchdog e saúde da captura em um único arquivo", R.drawable.sr23_ic_info, p.orange) {
+        addSection("Diagnóstico técnico")
+        addTile("Diagnóstico de leitura", "Exporta a saúde da captura e dos leitores", R.drawable.sr23_ic_info, p.orange) {
             ReaderLabCombinedDiagnostic0270361.share(context)
         }
-        addTile("Teste de leitura (amostra conhecida)", "Mede ofertas detectadas e endereços numa amostra com quantidade conhecida", R.drawable.sr23_ic_info, p.teal) {
-            KnownSampleDialog110.show(context)
+        addTile("Ferramentas avançadas", "Laboratório, amostra conhecida e demonstração", R.drawable.sr23_ic_sliders, p.teal) {
+            val lab = ReaderLab027036.snapshot(context)
+            AlertDialog.Builder(context)
+                .setTitle("Ferramentas avançadas")
+                .setItems(arrayOf(
+                    "Laboratório: M1 / Comparativo / M2",
+                    "Teste de leitura (amostra conhecida)",
+                    "Modo Demonstração",
+                    "Contadores de leitura",
+                )) { _, which ->
+                    when (which) {
+                        0 -> showReaderMode()
+                        1 -> KnownSampleDialog110.show(context)
+                        2 -> (context as? MainActivity)?.showDemoMode()
+                        3 -> AlertDialog.Builder(context)
+                            .setTitle("Contadores de leitura")
+                            .setMessage("M1 ${lab.m1Seen} (${lab.m1Complete} completos) · M2 ${lab.m2Seen} (${lab.m2Complete} completos) · pareadas ${lab.matched}")
+                            .setPositiveButton("Fechar", null)
+                            .show()
+                    }
+                }
+                .show()
         }
-        addTile("Modo Demonstração", "Dados fictícios para regressão visual", R.drawable.sr23_ic_info, p.blue) {
-            (context as? MainActivity)?.showDemoMode()
-        }
+        addSection("Suporte")
         addTile("Privacidade e suporte", "Política, termos e ajuda", R.drawable.sr23_ic_shield_help, p.navy) {
             (context as? MainActivity)?.openWeb("https://srrotas.com/privacidade")
         }
+    }
+
+    private fun addSection(label: String) {
+        val heading = SrUi023.title(context, label, 14f)
+        if (android.os.Build.VERSION.SDK_INT >= 28) heading.isAccessibilityHeading = true
+        body.addView(UiKit.margin(heading, top = 16))
     }
 
     private fun addTile(title: String, subtitle: String, icon: Int, tone: Int, action: () -> Unit) {

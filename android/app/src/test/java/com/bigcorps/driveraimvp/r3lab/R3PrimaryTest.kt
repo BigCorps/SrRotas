@@ -221,7 +221,8 @@ class R3PrimaryTest {
         assertTrue(main.contains("!com.srrotas.app.r3lab.R3Mode.effectivePrimary(this)) content.post { recoverCurrentJourneyCapture() }"))
         assertTrue(File(src, "NowPanel027037.kt").readText().contains("!r3Primary && !readerNeedsUser && CaptureResilience0311.needsRecovery"))
         assertTrue(File(src, "DiagnosticControls0270.kt").readText().contains("R3Mode.effectivePrimary(context)"))
-        assertTrue("rescan slot also waits for R3 OCR", File(src, "JourneyRescanSlot111.kt").readText().contains("externalInFlight()"))
+        assertTrue("R3 submits OCR only with shared ownership", sup.contains("NativeOcrOwnershipV1.acquire(svc, NativeOcrLockV1.Kind.R3)"))
+        assertTrue("rescan admission consults actual ownership", File(src, "JourneyRescanSlot111.kt").readText().contains("NativeOcrOwnershipV1.state(app)"))
     }
 
     // ---------------------------------------------------------------- regressões da revisão (vc112)

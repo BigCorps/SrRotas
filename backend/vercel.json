@@ -13,7 +13,8 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "feature/radar-collector-hardening": false
+      "feature/radar-collector-hardening": false,
+      "integration/field-vc115-issue-32": false
     }
   }
 }

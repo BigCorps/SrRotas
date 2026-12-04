@@ -2,6 +2,7 @@ package com.srrotas.app
 
 import android.app.Application
 import android.graphics.Bitmap
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -21,8 +22,16 @@ import java.io.File
 @Config(sdk = [35], application = Application::class)
 class JourneyRescan111Test {
     private val app get() = RuntimeEnvironment.getApplication()
-    @Before fun setUp() { OfficialOcrHold111.resetForTest(); File(app.filesDir, "journey_rescan_slot_111.json").delete() }
-    @After fun tearDown() { OfficialOcrHold111.resetForTest(); SettingsRepository(app).setCurrentJourney("", "") }
+    @Before fun setUp() {
+        File(app.filesDir, "journey_rescan_slot_111.json").delete()
+        ScreenshotRescanGateV1.setJourneyExperiment(app, true)
+        SettingsRepository(app).setCurrentJourney("journey-111", "2026-11-05T10:00:00Z")
+    }
+    @After fun tearDown() {
+        JourneyRescanSlot111.read(app)?.let { JourneyRescanSlot111.finish(app, it.nonce, "test_finished") }
+        ScreenshotRescanGateV1.setJourneyExperiment(app, false)
+        SettingsRepository(app).setCurrentJourney("", "")
+    }
 
     @Test fun onlyBetweenRidesAndNeverDuringHistoryScan() {
         assertNull(JourneyRescanSlot111.decide(rescanEnabled = true, rideInProgress = false, historyScanActive = false))
@@ -32,43 +41,98 @@ class JourneyRescan111Test {
         assertTrue(JourneyRescanSlot111.Denial.RIDE_IN_PROGRESS.message.contains("pendente"))
     }
 
-    @Test fun holdSkipsOfficialFramesBrieflyAndReleasesWithoutLosingTheReference() {
+    @Test fun changedFramesStillReachTheDetectorDuringManualOcr() {
         val detector = FrameChangeDetector()
         val a = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.WHITE) }
         val b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }
-        assertTrue(detector.evaluate(a, 1_000).process)
-        OfficialOcrHold111.hold(JourneyRescanSlot111.HOLD_MAX_MS, now = 1_000)
-        assertFalse("changed frame is held while the rescan OCR runs", detector.evaluate(b, 1_500).process)
-        assertFalse("hold never exceeds its limit", OfficialOcrHold111.active(1_000 + JourneyRescanSlot111.HOLD_MAX_MS + 1))
-        OfficialOcrHold111.release(2_000)
-        assertTrue("next changed frame is processed normally after release", detector.evaluate(b, 2_100).process)
-        assertTrue(OfficialOcrHold111.framesHeld >= 1)
+        val manual = NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.RESCAN)!!
+        try {
+            assertTrue(detector.evaluate(a, 1_000).process)
+            assertTrue(detector.evaluate(b, 1_500).process)
+            assertNull(NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.M1))
+        } finally { manual.complete(); a.recycle(); b.recycle() }
     }
 
-    @Test fun grantWaitsForTheOfficialOcrInFlightThenReleases() {
-        OfficialOcrHold111.onTrace("FRAME_CAPTURED") // OCR oficial em curso
+    @Test fun officialM1BeyondThreeSecondsAndR3InFlightPreventAuthorization() {
+        for (kind in listOf(NativeOcrLockV1.Kind.M1, NativeOcrLockV1.Kind.R3)) {
+            val official = NativeOcrOwnershipV1.acquire(app, kind)!!
+            try {
+                ShadowLooper.idleMainLooper(4, TimeUnit.SECONDS)
+                JourneyRescanSlot111.onRequest(app, "nonce-official")
+                assertEquals("OFFICIAL_BUSY", JourneyRescanSlot111.read(app)?.reason)
+            } finally { official.complete() }
+        }
+        JourneyRescanSlot111.onRequest(app, "nonce-official")
+        assertTrue(JourneyRescanSlot111.grantValidFor(app, "nonce-official"))
+    }
+
+    @Test fun grantBelongsToOneNonceAndOneJourneyAndDoesNotReserveTheEngine() {
         JourneyRescanSlot111.onRequest(app, "nonce-0001")
-        assertNotEquals("granted", JourneyRescanSlot111.read(app)?.state)
-        assertTrue(OfficialOcrHold111.active())
-        OfficialOcrHold111.onTrace("OCR_OK")
-        ShadowLooper.idleMainLooper(200, java.util.concurrent.TimeUnit.MILLISECONDS)
-        assertEquals("granted", JourneyRescanSlot111.read(app)!!.state)
-        assertTrue(JourneyRescanSlot111.grantValid(app))
-        // Gate no :rescan: com jornada ativa e concessão vigente, a releitura é liberada.
-        SettingsRepository(app).setCurrentJourney("journey-111", "2026-11-05T10:00:00Z")
-        assertNull(ScreenshotRescanGateV1.precheck(app))
-        JourneyRescanSlot111.finish(app, "nonce-0001", "done")
-        assertFalse(OfficialOcrHold111.active())
-        assertEquals(ScreenshotRescanBlockV1.JOURNEY, ScreenshotRescanGateV1.precheck(app))
+        val grant = JourneyRescanSlot111.read(app)!!
+        assertTrue(JourneyRescanSlot111.grantValidFor(app, "nonce-0001"))
+        assertFalse(JourneyRescanSlot111.grantValidFor(app, null))
+        assertFalse(JourneyRescanSlot111.grantValidFor(app, "nonce-other"))
+        assertFalse(JourneyRescanSlot111.grantValidFor(app, "nonce-0001", grant.expiresAtWallMs))
+        assertNull(ScreenshotRescanGateV1.precheck(app, "nonce-0001"))
+        JourneyRescanSlot111.onRequest(app, "nonce-other")
+        JourneyRescanSlot111.finish(app, "nonce-other", "done")
+        assertEquals(grant, JourneyRescanSlot111.read(app))
+        val intervening = NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.R3)!!
+        assertNull(NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.RESCAN))
+        intervening.complete()
+        SettingsRepository(app).setCurrentJourney("other-journey", "2026-11-05T11:00:00Z")
+        assertFalse(JourneyRescanSlot111.grantValidFor(app, "nonce-0001"))
+        assertEquals(ScreenshotRescanBlockV1.JOURNEY, ScreenshotRescanGateV1.precheck(app, "nonce-0001"))
     }
 
-    @Test fun journeyWithoutGrantStillBlocksAndDeadlineReleasesTheReader() {
-        SettingsRepository(app).setCurrentJourney("journey-111", "2026-11-05T10:00:00Z")
-        assertEquals(ScreenshotRescanBlockV1.JOURNEY, ScreenshotRescanGateV1.precheck(app))
+    @Test fun slotAndUiDeadlinesCannotReleaseTheNativeLease() {
         JourneyRescanSlot111.onRequest(app, "nonce-0002")
-        ShadowLooper.idleMainLooper(JourneyRescanSlot111.HOLD_MAX_MS + 50, java.util.concurrent.TimeUnit.MILLISECONDS)
-        assertFalse("never a permanent pause of the official Reader", OfficialOcrHold111.active())
-        assertEquals("released", JourneyRescanSlot111.read(app)!!.state)
+        val native = NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.RESCAN)!!
+        try {
+            ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
+            assertEquals(NativeOcrLockV1.State.BUSY, NativeOcrOwnershipV1.state(app))
+            ShadowLooper.idleMainLooper(8, TimeUnit.SECONDS)
+            assertEquals("released", JourneyRescanSlot111.read(app)?.state)
+            assertNull(NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.R3))
+            ShadowLooper.idleMainLooper(48, TimeUnit.SECONDS)
+            assertNull(NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.M1))
+        } finally { native.complete() }
+        assertEquals(NativeOcrLockV1.State.IDLE, NativeOcrOwnershipV1.state(app))
+    }
+
+    @Test fun rideStartingAfterGrantInvalidatesNativeStart() {
+        JourneyRescanSlot111.onRequest(app, "nonce-late-ride")
+        assertTrue(JourneyRescanSlot111.grantValidFor(app, "nonce-late-ride"))
+        val store = LocalStore.get(app)
+        store.updateRideOutcome("test-ride", "journey-111", RideOperationalStatus.DOING_RIDE, "test")
+        try {
+            assertEquals(ScreenshotRescanBlockV1.JOURNEY,
+                ScreenshotRescanGateV1.nativeStartBlock(app, "nonce-late-ride"))
+        } finally {
+            store.updateRideOutcome("test-ride", "journey-111", RideOperationalStatus.CANCELLED, "test")
+        }
+    }
+
+    @Test fun disablingRescanBlocksNewWorkWithoutReleasingExistingTask() {
+        JourneyRescanSlot111.onRequest(app, "nonce-consent")
+        val native = NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.RESCAN)!!
+        try {
+            ScreenshotRescanGateV1.setEnabled(app, false)
+            assertEquals(ScreenshotRescanBlockV1.DISABLED, ScreenshotRescanGateV1.precheck(app, "nonce-consent"))
+            assertNull(NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.M1))
+        } finally {
+            ScreenshotRescanGateV1.setEnabled(app, true)
+            native.complete()
+        }
+    }
+
+    @Test fun disablingExperimentLeavesTheGlobalRescanSettingAvailable() {
+        ScreenshotRescanGateV1.setJourneyExperiment(app, false)
+        assertTrue(ScreenshotRescanGateV1.enabled(app))
+        assertEquals(ScreenshotRescanBlockV1.JOURNEY_EXPERIMENT_OFF, ScreenshotRescanGateV1.precheck(app))
+        JourneyRescanSlot111.onRequest(app, "nonce-experiment-off")
+        assertEquals("denied", JourneyRescanSlot111.read(app)?.state)
+        assertNull(NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.RESCAN))
     }
 
     @Test fun pendingImageStaysPrivateUntilProcessed() {

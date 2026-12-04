@@ -182,6 +182,7 @@ object RescanProcessStateV108 {
 /** Mensagens finais observáveis da releitura (sem texto bruto do erro). */
 object ScreenshotRescanFailureV108 {
     fun message(error: Throwable): String = when {
+        error.message == "rescan_authorization_expired" -> "A jornada ou a autorização mudou antes do OCR começar. Abra a imagem e solicite a releitura novamente."
         error.message == "multiple_cards" -> "Releitura concluída com mais de um card na imagem; escolha um print com uma única oferta. Nenhum dado oficial mudou."
         error is IllegalStateException && error.message?.contains("MlKit", true) == true ->
             "Leitor de texto indisponível neste aparelho/processo. Feche esta tela e tente novamente. Nenhum dado oficial mudou."

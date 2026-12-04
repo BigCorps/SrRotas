@@ -308,7 +308,7 @@ class Field95RegressionContractTest {
         handler.post {
             if (projection == null) return@post""")
             val hash=MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString(""){"%02x".format(it)}
-            assertEquals("Service Reader semantics vc92, lifecycle exception only", "fbc6915e3c2a66e1d0c62832129b0b48fa92dfe11cc96f53643bdbfdb1f5ba5d",hash)
+            assertEquals("Service Reader semantics with reviewed BR-14 ownership changes", "b6aa8e4ad561e8cd520423add76557f536195571f635124acde519cf9e49a5ca",hash)
         }
     }
 }

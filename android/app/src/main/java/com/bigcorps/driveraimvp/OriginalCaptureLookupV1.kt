@@ -19,7 +19,13 @@ internal object OriginalCaptureLookupV1 {
             if (link == null) {
                 val offer = LocalStore.get(context).offerByLocalId(fullOfferId)
                 val indexed = PrivateScreenshotIndexV1.resolve(context, fullOfferId)
-                Result(reason = when {
+                val verified = if (offer?.captureMethod?.startsWith("media-projection") == true)
+                    PrivateScreenshotIndexV1.verified(context, fullOfferId) else null
+                if (verified != null) {
+                    val snapshot = VerifiedCaptureSnapshotV1.read(verified.file, verified.sha256).snapshot
+                    Result(snapshot, if (snapshot != null) "Captura privada M1. Integridade SHA-256 conferida."
+                        else "A captura privada M1 não passou na verificação da imagem original.", sha256 = snapshot?.sha256)
+                } else Result(reason = when {
                     indexed != null -> "Existe um arquivo local vinculado pelo ID desta oferta, mas esse vínculo anterior não registrou um hash de origem verificável. Ele não será apresentado como captura original validada."
                     offer == null -> "Registro sem vínculo de imagem original. Não buscamos imagens de outras ofertas."
                     offer.captureMethod.startsWith("r3-") -> "Nenhum quadro original foi vinculado a esta oferta. Não é possível reconstruí-lo retroativamente."

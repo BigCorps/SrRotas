@@ -76,7 +76,6 @@ object RadarHudTrace024 {
         // vc110: linha do tempo por sessão (marcos, durações e motivos; sem texto).
         runCatching { ReaderTimeline110.onTrace(stage.name, fields) }
         // vc111: marcos de OCR oficial em curso para a janela de releitura durante a jornada.
-        runCatching { OfficialOcrHold111.onTrace(stage.name) }
         val context = appContext ?: return
         val json = JSONObject()
             .put("at", System.currentTimeMillis())

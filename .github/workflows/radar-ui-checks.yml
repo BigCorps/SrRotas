@@ -70,13 +70,20 @@ jobs:
               print('RADAR_VISUAL_PREVIEW ' + json.dumps({'name': name,
                   'sha256': hashlib.sha256(raw).hexdigest(), 'base64': base64.b64encode(raw).decode()}))
           PY
+      - name: Issue 32 R3-Lab regression suite
+        if: github.head_ref == 'integration/field-vc115-issue-32'
+        run: gradle --no-daemon :app:compileR3labKotlin :app:testR3labUnitTest --stacktrace
+      - name: Issue 32 synthetic settings and History screenshots
+        if: github.head_ref == 'integration/field-vc115-issue-32'
+        run: gradle --no-daemon :app:testDebugUnitTest -PqaScreenshots --tests '*Vc109VisualQa105Test' --stacktrace
       - name: Upload native visual evidence and test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: radar-two-tabs-native-evidence
           path: |
-            android/app/build/qa-vc105/radar-two-tabs/
+            android/app/build/qa-vc105/
+            android/app/build/test-results/testR3labUnitTest/
             android/app/build/radar-regression-results/
             android/app/build/test-results/testDebugUnitTest/
             android/app/build/reports/tests/testDebugUnitTest/

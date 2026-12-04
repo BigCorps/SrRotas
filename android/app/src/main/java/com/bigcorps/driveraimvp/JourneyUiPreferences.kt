@@ -67,8 +67,19 @@ class JourneyUiPreferences(context: Context) {
     fun compactPanel(): Boolean =
         prefs.getBoolean("bubble_compact_panel_0270", true)
 
-    fun setCompactPanel(value: Boolean) {
-        prefs.edit().putBoolean("bubble_compact_panel_0270", value).apply()
+    enum class PanelDensity { NORMAL, COMPACT, SPACIOUS }
+
+    fun panelDensity(): PanelDensity = when {
+        !compactPanel() -> PanelDensity.SPACIOUS
+        prefs.getBoolean("bubble_dense_panel_v1", false) -> PanelDensity.COMPACT
+        else -> PanelDensity.NORMAL
+    }
+
+    fun setPanelDensity(density: PanelDensity) {
+        prefs.edit()
+            .putBoolean("bubble_compact_panel_0270", density != PanelDensity.SPACIOUS)
+            .putBoolean("bubble_dense_panel_v1", density == PanelDensity.COMPACT)
+            .apply()
     }
 
     fun sizeDp(): Int =

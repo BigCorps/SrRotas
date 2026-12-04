@@ -214,54 +214,55 @@ class UberDigitizationCaptureService026 : Service() {
     }.getOrNull()
 
     private fun ocr(bitmap: Bitmap) {
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        var completed = false
-
-        fun finish(text: String) {
-            if (completed) return
-            completed = true
-            if (mode == UberDigitizationParser026.MODE_HISTORY) {
-                addHistoryFrame(text)
-            } else {
-                finishSession(text)
-            }
-            if (!bitmap.isRecycled) bitmap.recycle()
-            recognizer.close()
+        val ticket = NativeOcrOwnershipV1.acquire(this, NativeOcrLockV1.Kind.AUXILIARY)
+        if (ticket == null) {
+            bitmap.recycle()
             ocrBusy = false
+            return
+        }
+        val recognizer = try {
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        } catch (_: Exception) {
+            bitmap.recycle()
+            ticket.complete()
+            ocrBusy = false
+            return
         }
 
-        fun enhancedFallback(primaryText: String) {
-            val enhanced = enhanceForOcr(bitmap) ?: run {
+        fun finish(text: String) {
+            try {
+                if (stopping || projection == null) return
+                if (mode == UberDigitizationParser026.MODE_HISTORY) addHistoryFrame(text)
+                else finishSession(text)
+            } finally {
+                bitmap.recycle()
+                runCatching { recognizer.close() }
+                ticket.complete()
+                ocrBusy = false
+            }
+        }
+
+        fun completeWithFallback(primaryText: String) {
+            val enhanced = if (!stopping && projection != null && needsEnhancedOcr(primaryText)) runCatching { enhanceForOcr(bitmap) }.getOrNull() else null
+            if (enhanced == null) { finish(primaryText); return }
+            val task = runCatching { recognizer.process(InputImage.fromBitmap(enhanced, 0)) }.getOrNull()
+            if (task == null) {
+                enhanced.recycle()
                 finish(primaryText)
                 return
             }
-            recognizer.process(InputImage.fromBitmap(enhanced, 0))
-                .addOnSuccessListener { second ->
-                    val secondaryText = second.text.orEmpty()
-                    finish(
-                        if (ocrScore(secondaryText) > ocrScore(primaryText)) {
-                            secondaryText
-                        } else {
-                            primaryText
-                        },
-                    )
-                }
-                .addOnFailureListener { finish(primaryText) }
-                .addOnCompleteListener {
-                    if (!enhanced.isRecycled) enhanced.recycle()
-                }
+            task.addOnCompleteListener { second ->
+                enhanced.recycle()
+                val secondaryText = if (second.isSuccessful) second.result.text.orEmpty() else ""
+                finish(if (ocrScore(secondaryText) > ocrScore(primaryText)) secondaryText else primaryText)
+            }
         }
 
-        recognizer.process(InputImage.fromBitmap(bitmap, 0))
-            .addOnSuccessListener { result ->
-                val primaryText = result.text.orEmpty()
-                if (needsEnhancedOcr(primaryText)) enhancedFallback(primaryText) else finish(primaryText)
-            }
-            .addOnFailureListener {
-                // Mesmo se o primeiro ML Kit falhar, tentamos a imagem local
-                // contrastada antes de declarar a digitalização vazia.
-                enhancedFallback("")
-            }
+        val task = runCatching { recognizer.process(InputImage.fromBitmap(bitmap, 0)) }.getOrNull()
+        if (task == null) { completeWithFallback(""); return }
+        task.addOnCompleteListener { first ->
+            completeWithFallback(if (first.isSuccessful) first.result.text.orEmpty() else "")
+        }
     }
 
     private fun needsEnhancedOcr(raw: String): Boolean {

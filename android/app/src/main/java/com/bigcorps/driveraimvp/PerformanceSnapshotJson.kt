@@ -51,10 +51,8 @@ object PerformanceSnapshotJson {
             val total = count(productivity, "journeyCount")
             val closed = count(productivity, "closedJourneyCount")
             if (total != null && closed != null && total > 0 && closed < total) add(PerformanceDataIssue.JOURNEY_DURATION)
-            val distance = details.optJSONObject("distance_coverage")
-            val denominator = count(distance, "denominator")
-            val numerator = count(distance, "numerator")
-            if (denominator != null && numerator != null && denominator > 0 && numerator < denominator) add(PerformanceDataIssue.ODOMETER)
+            if (PerformanceDataIssue.hasMissingCoverage(details.optJSONObject("distance_coverage"))) add(PerformanceDataIssue.ODOMETER)
+            if (PerformanceDataIssue.hasMissingCoverage(evidence.optJSONObject("coverage"))) add(PerformanceDataIssue.LINKED_FARE)
         }
     }
 }

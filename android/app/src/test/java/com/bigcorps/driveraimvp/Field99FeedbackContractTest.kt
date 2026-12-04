@@ -15,7 +15,7 @@ class Field99FeedbackContractTest {
 
     @Test fun versionIsNewerThanPreviouslyInstalledVc98() {
         val gradle=File(root,"app/build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode=115;versionName=\"0.33.38-field\""))
+        assertTrue(gradle.contains("versionCode=116;versionName=\"0.33.39-field\""))
     }
 
     @Test fun assistantExpiredEtaIsReportedButNotAllowedToFetch() {
@@ -52,8 +52,8 @@ class Field99FeedbackContractTest {
         assertTrue(s.contains("Escolher imagem da galeria"))
         assertTrue(s.contains("Detalhes e opções técnicas"))
         assertTrue(s.contains("visibility=android.view.View.GONE"))
-        assertTrue(s.contains("ScreenshotRescanGateV1.precheck(this)"))
-        assertTrue(s.contains("ScreenshotRescanGateV1.acquire(this)"))
+        assertTrue(s.contains("ScreenshotRescanGateV1.precheck(this, slotNonce)"))
+        assertTrue(s.contains("ScreenshotRescanGateV1.acquire(this, grantNonce)"))
         assertTrue(s.contains("ScreenshotRescanGateV1.complete()"))
         assertTrue(s.contains("Intent.ACTION_OPEN_DOCUMENT"))
         assertTrue(s.contains("preview.setImageBitmap(image)"))

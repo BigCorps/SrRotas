@@ -60,7 +60,7 @@ class MediaProjectionOcrService : Service() {
     private lateinit var repo: SettingsRepository
     private lateinit var dispatcher: OfferDispatcher
     private lateinit var projectionManager: MediaProjectionManager
-    private lateinit var recognizer: TextRecognizer
+    private lateinit var recognizer: OcrClientLifetimeV1<TextRecognizer>
     private val ocrBusy = AtomicBoolean(false)
     private val frameChangeDetector = FrameChangeDetector()
     private val performance = OcrPerformanceTracker()
@@ -211,7 +211,7 @@ class MediaProjectionOcrService : Service() {
         // captura em encerramento de jornada. A mesma jornada pode ser recuperada.
         releaseProjection("service_destroyed", endJourneyIfOwned = false)
         ShadowOfferRecovery027033.cancelPending()
-        if (::recognizer.isInitialized) runCatching { recognizer.close() }
+        if (::recognizer.isInitialized) runCatching { recognizer.retire() }
         super.onDestroy()
     }
 
@@ -587,6 +587,11 @@ class MediaProjectionOcrService : Service() {
      */
     private fun resetOcrPipeline(reason: String) {
         if (projection == null || releasing) return
+        if (NativeOcrOwnershipV1.state(this) != NativeOcrLockV1.State.IDLE) {
+            lastRecoveryAt = SystemClock.elapsedRealtime()
+            reliability.recovery("ocr_wait_native", reason)
+            return
+        }
 
         val oldRecognizer = synchronized(frameLock) {
             val previous = recognizer
@@ -597,7 +602,7 @@ class MediaProjectionOcrService : Service() {
             ocrStartedAt = 0L
             previous
         }
-        runCatching { oldRecognizer.close() }
+        runCatching { oldRecognizer.retire() }
         frameChangeDetector.reset()
         lastFrameAt = 0L
         val now = SystemClock.elapsedRealtime()
@@ -661,6 +666,10 @@ class MediaProjectionOcrService : Service() {
     }
 
     private fun onImage(reader: ImageReader, expectedWidth: Int, expectedHeight: Int) {
+        val frameGeneration = synchronized(frameLock) {
+            if (reader !== imageReader || projection == null) return
+            ocrGeneration
+        }
         var image: Image? = null
         try {
             val acquired = reader.acquireLatestImage() ?: return
@@ -680,14 +689,20 @@ class MediaProjectionOcrService : Service() {
                 LocalLog.append(this, "Falha convertendo frame: ${it.message}")
             }.getOrNull() ?: return
 
-            val changeDecision = frameChangeDetector.evaluate(source)
+            val changeDecision = synchronized(frameLock) {
+                if (frameGeneration != ocrGeneration || projection == null) {
+                    source.recycle()
+                    return
+                }
+                frameChangeDetector.evaluate(source)
+            }
             reliability.detector(changeDecision)
             if (!changeDecision.process) {
                 performance.unchanged()
                 source.recycle()
                 return
             }
-            queueOrProcess(prepareForOcr(source))
+            queueOrProcess(prepareForOcr(source), frameGeneration)
         } catch (error: Throwable) {
             LocalLog.append(
                 this,
@@ -720,17 +735,13 @@ class MediaProjectionOcrService : Service() {
         return scaled
     }
 
-    private fun queueOrProcess(bitmap: Bitmap) {
-        if (projection == null) {
-            bitmap.recycle()
-            return
-        }
-        var startNow = false
+    private fun queueOrProcess(bitmap: Bitmap, generation: Long) {
         synchronized(frameLock) {
-            if (!ocrBusy.get()) {
-                ocrBusy.set(true)
-                startNow = true
-            } else {
+            if (projection == null || generation != ocrGeneration) {
+                bitmap.recycle()
+                return
+            }
+            if (ocrBusy.get()) {
                 // RC3.3: latest-frame-wins. Evita fila velha de OCR quando ML Kit
                 // demora; o frame mais recente substitui qualquer pendente.
                 pendingFirstBitmap?.recycle()
@@ -739,31 +750,71 @@ class MediaProjectionOcrService : Service() {
                 pendingLatestBitmap = bitmap
                 performance.queued(true)
                 reliability.queued(true)
+                return
             }
+            ocrBusy.set(true)
         }
-        if (startNow) processBitmap(bitmap)
+        processBitmap(bitmap, generation)
     }
 
     private val m1Temporal = UberM1TemporalRecoveryV1()
 
-    private fun processBitmap(bitmap: Bitmap) {
-        RadarHudTrace024.record(
-            RadarHudTrace024.Stage.FRAME_CAPTURED,
-            mapOf("width" to bitmap.width, "height" to bitmap.height),
-        )
+    private fun processBitmap(bitmap: Bitmap, generation: Long, retryUntil: Long = SystemClock.elapsedRealtime() + 2_500L) {
         val startedAt = SystemClock.elapsedRealtime()
-        reliability.ocrStarted(bitmap.width, bitmap.height)
-        val settings = repo.load()
-        var detectedOffers = 0
-        val generation: Long
-        val client: TextRecognizer
-        synchronized(frameLock) {
-            generation = ocrGeneration
-            client = recognizer
-            ocrStartedAt = startedAt
+        val ownership = NativeOcrOwnershipV1.acquire(this, NativeOcrLockV1.Kind.M1)
+        if (ownership == null) {
+            val handler = worker
+            val canRetry = handler != null && startedAt < retryUntil &&
+                NativeOcrOwnershipV1.state(this) == NativeOcrLockV1.State.BUSY
+            synchronized(frameLock) {
+                if (generation != ocrGeneration || projection == null) {
+                    bitmap.recycle()
+                    return
+                }
+                if (canRetry && handler!!.postDelayed({ retryPendingOcr(generation, retryUntil) }, 250L)) {
+                    if (pendingLatestBitmap == null) pendingLatestBitmap = bitmap else bitmap.recycle()
+                } else {
+                    recyclePendingLocked()
+                    bitmap.recycle()
+                    ocrBusy.set(false)
+                    ocrStartedAt = 0L
+                    frameChangeDetector.reset()
+                }
+            }
+            return
         }
-
-        client.process(InputImage.fromBitmap(bitmap, 0))
+        val settings = try { repo.load() } catch (_: Exception) {
+            ownership.complete()
+            finishOcr(bitmap, generation)
+            return
+        }
+        var lifetime: OcrClientLifetimeV1<TextRecognizer>? = null
+        val task = try {
+            synchronized(frameLock) {
+                if (generation != ocrGeneration || projection == null) null else {
+                    val owner = recognizer
+                    val client = owner.begin()
+                    if (client == null) null else {
+                        lifetime = owner
+                        ocrStartedAt = startedAt
+                        client.process(InputImage.fromBitmap(bitmap, 0))
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            LocalLog.append(this, "OCR M1 não iniciou: ${error.javaClass.simpleName}")
+            null
+        }
+        if (task == null) {
+            lifetime?.end()
+            ownership.complete()
+            finishOcr(bitmap, generation)
+            return
+        }
+        RadarHudTrace024.record(RadarHudTrace024.Stage.FRAME_CAPTURED, mapOf("width" to bitmap.width, "height" to bitmap.height))
+        reliability.ocrStarted(bitmap.width, bitmap.height)
+        var detectedOffers = 0
+        task
             .addOnSuccessListener { result ->
                 if (generation != ocrGeneration || projection == null) return@addOnSuccessListener
 
@@ -970,26 +1021,43 @@ class MediaProjectionOcrService : Service() {
                 LocalLog.append(this, "OCR MediaProjection falhou: ${it.message}")
             }
             .addOnCompleteListener {
-                if (generation != ocrGeneration) {
-                    if (!bitmap.isRecycled) bitmap.recycle()
-                    return@addOnCompleteListener
+                try {
+                    if (generation != ocrGeneration) return@addOnCompleteListener
+                    lastOcrCompletedAt = SystemClock.elapsedRealtime()
+                    val ocrDurationMs = lastOcrCompletedAt - startedAt
+                    performance.ocrCompleted(
+                        ocrDurationMs,
+                        detectedOffers,
+                    )
+                    reliability.ocrCompleted(
+                        durationMs = ocrDurationMs,
+                        detectedOffers = detectedOffers,
+                    )
+                    val currentJourney = repo.currentJourneyId().takeIf(String::isNotBlank)
+                    if (projection != null && sessionJourneyId != null && sessionJourneyId == currentJourney) {
+                        CaptureHealthState0263.heartbeat(this, sessionJourneyId)
+                    }
+                } finally {
+                    lifetime?.end()
+                    ownership.complete()
+                    finishOcr(bitmap, generation)
                 }
-                lastOcrCompletedAt = SystemClock.elapsedRealtime()
-                val ocrDurationMs = lastOcrCompletedAt - startedAt
-                performance.ocrCompleted(
-                    ocrDurationMs,
-                    detectedOffers,
-                )
-                reliability.ocrCompleted(
-                    durationMs = ocrDurationMs,
-                    detectedOffers = detectedOffers,
-                )
-                val currentJourney = repo.currentJourneyId().takeIf(String::isNotBlank)
-                if (projection != null && sessionJourneyId != null && sessionJourneyId == currentJourney) {
-                    CaptureHealthState0263.heartbeat(this, sessionJourneyId)
-                }
-                finishOcr(bitmap, generation)
             }
+    }
+
+    private fun retryPendingOcr(generation: Long, retryUntil: Long) {
+        val next = synchronized(frameLock) {
+            if (generation != ocrGeneration || projection == null) return
+            if (SystemClock.elapsedRealtime() >= retryUntil) {
+                recyclePendingLocked()
+                ocrBusy.set(false)
+                ocrStartedAt = 0L
+                frameChangeDetector.reset()
+                return
+            }
+            pendingLatestBitmap.also { pendingLatestBitmap = null }
+        }
+        next?.let { processBitmap(it, generation, retryUntil) }
     }
 
     private fun finishOcr(bitmap: Bitmap, generation: Long) {
@@ -1016,7 +1084,7 @@ class MediaProjectionOcrService : Service() {
         }
         next?.let {
             if (projection != null && generation == ocrGeneration) {
-                processBitmap(it)
+                processBitmap(it, generation)
             } else {
                 it.recycle()
                 ocrBusy.set(false)
@@ -1223,6 +1291,5 @@ class MediaProjectionOcrService : Service() {
             intent.getParcelableExtra(EXTRA_RESULT_DATA)
         }
 
-    private fun newRecognizer(): TextRecognizer =
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    private fun newRecognizer() = OcrClientLifetimeV1(TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS))
 }

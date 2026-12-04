@@ -1,6 +1,25 @@
 ## Candidata vc115 / 0.33.38-field
 - Integra captura original aprovada no PR #23 sobre vc114; preserva Reader/OCR/HUD e políticas. Gates aprovados no código 5f58704: 823 testes por variante, zero falhas, 66 capturas nativas; APK padrão assinado com certificado estável e identidade/SHA conferidos. Artefato privado 14134151948. Homologação física pendente.
 
+## 0.33.39-field / 116 — gate de homologação
+
+- Reinício coordenado pelo lock nativo, marcador atômico e verificação de novo boot.
+- Releitura durante jornada separada como experimento desativado por padrão, com aviso de limitação e preferência pelo Reader.
+- Workflow manual verifica SHA, identidade e certificado da vc115 e entrega somente o APK operacional em envelope criptografado para o destinatário.
+
+## Integração vc115 — segunda rodada do relatório de campo #32
+
+- Coordena posse do OCR por tarefa entre M1, R3, releitura e caminhos auxiliares. O prazo da UI e a autorização de início não liberam tarefas nativas.
+- Persiste progresso redigido do R3, disponibiliza conferência de quadros autorizados sem oferta e verifica novas capturas privadas M1 por hash de origem.
+- Compartilha orientação por recorte entre IA e Estatísticas. Ajusta a largura e as ações de rota nos três modos do HUD.
+
+## Integração vc115 — relatório de campo #32
+
+- Consolida os PRs #33 a #38 sobre a IA conversacional do PR #30.
+- IA exibe “O que falta para obter essa informação?” em respostas insuficientes e reutiliza a evidência da consulta. Estatísticas identificam cobertura incompleta de tarifas quando o recorte a comprova.
+- Configurações agrupam ações do motorista e mantêm laboratório, demonstração e diagnóstico acessíveis. A janela flutuante oferece Normal, Compacto e Amplo, com compatibilidade para preferências anteriores.
+
+
 ## 2026-11-14 — PR #23: snapshot verificado antes de exibir a captura
 - Elimina reabertura do caminho após verificar integridade: bounds e pixels decodificados do mesmo snapshot privado, SHA reconferido, até 8 MiB, descarte imediato após decode.
 - Sem cópia em disco, alteração de captura/consentimento/retencão/Reader/OCR/HUD. Bitmap limitado e lifecycle preservados; CI 43644013007 / 1bbe660 aprovada: 91 testes passaram e um lab-only ignorado, incluindo decoder nativo para substituição, deleção, integridade e memória.

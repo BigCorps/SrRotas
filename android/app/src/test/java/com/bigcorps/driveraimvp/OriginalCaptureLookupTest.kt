@@ -72,6 +72,22 @@ class OriginalCaptureLookupTest {
         assertNull(OriginalCaptureLookupV1.resolve(app, "other-id").snapshot)
         assertTrue(OriginalCaptureLookupV1.DIGITIZED_REASON.contains("sem imagem original vinculada"))
     }
+    @Test fun newM1DigestIsExactAndAChangedFileIsRejected() {
+        val offer = Fixtures108.offer("m1-sha", 20.0).copy(captureMethod = "media-projection-ocr/uber")
+        LocalStore.get(app).saveOffer(offer)
+        val directory = File(app.filesDir, "private-offer-captures").apply { mkdirs() }
+        val file = File(directory, "new-m1.jpg").apply { writeText("original") }
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        PrivateScreenshotIndexV1.saved(app, offer.localId, file, sha)
+        val exact = OriginalCaptureLookupV1.resolve(app, offer.localId)
+        assertEquals(sha, exact.sha256)
+        exact.snapshot?.close()
+        assertNull(OriginalCaptureLookupV1.resolve(app, "m1-unknown").snapshot)
+        file.writeText("altered")
+        assertNull(OriginalCaptureLookupV1.resolve(app, offer.localId).snapshot)
+    }
+
     @Test fun storageAccessFailureIsReportedWithoutPathOrBreakingHistory() {
         linked("path"); assertTrue(db.updateImage("path", R3EvidenceStatus.READY, "../../private.txt", "a".repeat(64), null))
         val result = OriginalCaptureLookupV1.resolve(app, "offer-path")
@@ -106,6 +122,7 @@ class OriginalCaptureLookupTest {
         val controller = org.robolectric.Robolectric.buildActivity(R3EvidenceViewerActivity::class.java, intent).setup()
         var activity = controller.get(); awaitViewer(activity)
         assertTrue(texts(activity.window.decorView).any { it.text == OriginalCaptureLookupV1.UNAVAILABLE })
+        assertFalse(texts(activity.window.decorView).any { it.text == "Reler captura original" })
         assertTrue(activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
         controller.recreate(); activity = controller.get(); awaitViewer(activity)
         assertEquals("not-linked", activity.intent.getStringExtra(R3EvidenceViewerActivity.EXTRA_OFFICIAL))
@@ -121,6 +138,11 @@ class OriginalCaptureLookupTest {
         val labels = texts(activity.window.decorView).map { it.text.toString() }
         assertTrue(labels.any { it.contains("Oferta offer-view · quadro view · observação obs-view") })
         assertTrue(labels.any { it == "SHA-256: ${db.frame("view")!!.sha256}" })
+        texts(activity.window.decorView).single { it.text == "Reler captura original" }.performClick()
+        val next = org.robolectric.Shadows.shadowOf(activity).nextStartedActivity
+        assertEquals(OfferRescanActivityV1::class.java.name, next.component!!.className)
+        assertEquals("offer-view", next.getStringExtra("offer_id"))
+        assertTrue(next.getBooleanExtra("verified_original", false))
         controller.pause().stop().destroy()
     }
 

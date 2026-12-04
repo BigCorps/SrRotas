@@ -34,7 +34,10 @@ class GalleryRescan109Test {
         val deliver = activity.substringAfter("deliver = { result ->")
         assertTrue(deliver.contains("RescanState109.SEM_RESULTADO") && deliver.contains("RescanState109.CONCLUIDA") && deliver.contains("RescanState109.FALHA"))
         // The exclusion lease is still released only by the real worker completion (frozen executor).
-        assertTrue(activity.contains("release = { ScreenshotRescanGateV1.complete() }"))
+        val cleanup = activity.substringAfter("release = {").substringBefore("prepare =")
+        assertTrue(cleanup.contains("nativeTicket?.complete()") && cleanup.contains("ScreenshotRescanGateV1.complete()"))
+        val deadlines = activity.substringAfter("warning = Runnable").substringBefore("executor = executor")
+        assertFalse(deadlines.contains("complete()"))
         assertFalse(activity.substringAfter("override fun onDestroy()").contains("complete()"))
     }
 
@@ -65,8 +68,11 @@ class GalleryRescan109Test {
     @Test fun noResultExplainsTheStage() {
         assertTrue(RescanDropText109.describe(OfferDropDiagnosis109.Result(OfferDropDiagnosis109.Stage.FARE, "x", 0, 1, 2, 0)).contains("tarifa"))
         assertEquals("", RescanDropText109.describe(null))
-        val work = src("OfferRescanActivityV1.kt").substringAfter("work = { settings ->").substringBefore("dispose =")
+        val source = src("OfferRescanActivityV1.kt")
+        val work = source.substringAfter("work = { settings ->").substringBefore("dispose =")
         assertTrue(work.contains("UberSpatialParser0221.parseLines(") && work.contains("OfferContextCompletion109::complete"))
+        assertTrue(source.contains("verifiedOriginalOnly && original?.sourcePackage == AppSignals.NINETY_NINE_PACKAGE"))
+        assertTrue(work.contains("FlexibleDriverOfferParser.parseSpatial(") && work.contains("diagnostic-rescan/99"))
         assertEquals(1, Regex("TextRecognition\\.getClient\\(").findAll(src("OfferRescanActivityV1.kt")).count())
     }
 }

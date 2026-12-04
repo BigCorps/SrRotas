@@ -8,13 +8,13 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import com.google.android.gms.tasks.Tasks
+import java.util.concurrent.TimeUnit
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 object HistoricalScreenshotImporter {
     private const val MAX_LONG_EDGE = 2100
@@ -43,7 +43,7 @@ object HistoricalScreenshotImporter {
                 val settings = repo.load()
                 val importStore = HistoricalImportStore.get(app)
                 val localStore = LocalStore.get(app)
-                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                val recognizer = OcrClientLifetimeV1(TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS))
 
                 var processedFiles = 0
                 var skippedFiles = 0
@@ -89,20 +89,39 @@ object HistoricalScreenshotImporter {
                             return@forEachIndexed
                         }
 
+                        var transferred = false
                         try {
-                            val text = Tasks.await(
-                                recognizer.process(InputImage.fromBitmap(bitmap, 0)),
-                                20,
-                                TimeUnit.SECONDS,
-                            )
+                            val width = bitmap.width
+                            val height = bitmap.height
+                            val ticket = NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.AUXILIARY)
+                                ?: error("OCR indisponível. Aguarde o leitor atual ou confira o diagnóstico.")
+                            val client = recognizer.begin()
+                            val task = runCatching { client?.process(InputImage.fromBitmap(bitmap, 0)) }.getOrNull()
+                            if (task == null) {
+                                if (client != null) recognizer.end()
+                                ticket.complete()
+                                error("Não foi possível iniciar o OCR.")
+                            }
+                            transferred = true
+                            val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+                            fun finishIfCompleted() {
+                                if (task.isComplete && completed.compareAndSet(false, true)) {
+                                    bitmap.recycle()
+                                    recognizer.end()
+                                    ticket.complete()
+                                }
+                            }
+                            task.addOnCompleteListener(java.util.concurrent.Executor { it.run() }) { finishIfCompleted() }
+                            val text = try { Tasks.await(task, 20, TimeUnit.SECONDS) }
+                            finally { finishIfCompleted() }
 
                             val parsed = SpatialOfferParser.parse(
                                 result = text,
                                 sourcePackage = AppSignals.UBER_PACKAGE,
                                 captureMethod = "historical-import/${sourceTime.confidence.wire}",
                                 settings = settings,
-                                frameWidth = bitmap.width,
-                                frameHeight = bitmap.height,
+                                frameWidth = width,
+                                frameHeight = height,
                             )
 
                             if (parsed.isEmpty()) {
@@ -181,11 +200,11 @@ object HistoricalScreenshotImporter {
                                 e.message ?: e.javaClass.simpleName,
                             )
                         } finally {
-                            bitmap.recycle()
+                            if (!transferred) bitmap.recycle()
                         }
                     }
                 } finally {
-                    recognizer.close()
+                    recognizer.retire()
                 }
 
                 BackendClient.flushPendingOffers(app)

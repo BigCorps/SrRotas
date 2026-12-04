@@ -24,9 +24,18 @@ import java.util.concurrent.Executors
 class OfferRescanActivityV1 : Activity() {
     companion object {
         private const val PICK = 9701
+        private const val EXTRA_VERIFIED_ORIGINAL = "verified_original"
         private val executor = Executors.newSingleThreadExecutor()
         private val main = Handler(Looper.getMainLooper())
         @Volatile private var lastDrop: OfferDropDiagnosis109.Result? = null
+        /** BR-16: only the exact, verified original for this recorded offer. */
+        fun openOriginal(context: Context, offerId: String) {
+            context.startActivity(Intent(context, OfferRescanActivityV1::class.java).apply {
+                putExtra("offer_id", offerId)
+                putExtra(EXTRA_VERIFIED_ORIGINAL, true)
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }
         fun open(context: Context, offerId: String?) {
             context.startActivity(Intent(context,OfferRescanActivityV1::class.java).apply {
                 putExtra("offer_id",offerId)
@@ -43,6 +52,7 @@ class OfferRescanActivityV1 : Activity() {
     private lateinit var choose: TextView
     private var bitmap: Bitmap? = null
     private var original: RideOffer? = null
+    private var verifiedOriginalOnly = false
     private var generation = 0
     private var operation = false
     private var destroyed = false
@@ -62,6 +72,8 @@ class OfferRescanActivityV1 : Activity() {
         super.onCreate(savedInstanceState)
         UiKit.applySystemBars(this)
         original = intent.getStringExtra("offer_id")?.let { LocalStore.get(this).offerByLocalId(it) }
+        verifiedOriginalOnly = intent.getBooleanExtra(EXTRA_VERIFIED_ORIGINAL, false)
+        if (verifiedOriginalOnly) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(UiKit.dp(this@OfferRescanActivityV1,16),UiKit.dp(this@OfferRescanActivityV1,16),
@@ -72,9 +84,11 @@ class OfferRescanActivityV1 : Activity() {
         setContentView(scroll)
         UiKit.applySafeArea(scroll)
         body.addView(SrUi023.title(this,"Revisar captura",22f))
-        body.addView(SrUi023.body(this,"Selecione um print. A revisão recalcula os indicadores sem alterar os dados oficiais. Durante a jornada, a releitura é feita entre corridas, com uma pausa curta da leitura oficial.",12f))
+        body.addView(SrUi023.body(this, (if (verifiedOriginalOnly) "Imagem original vinculada a esta oferta. " else "Selecione um print. ") +
+            "A revisão recalcula os indicadores sem alterar os dados oficiais. Não precisa pausar a jornada; a releitura é feita entre corridas, com uma pausa curta da leitura oficial.", 12f))
         choose = UiKit.primaryButton(this,"Escolher imagem da galeria") { pick() }
         body.addView(UiKit.margin(choose,top=12))
+        if (verifiedOriginalOnly) choose.visibility = android.view.View.GONE
         preview = ImageView(this).apply {
             adjustViewBounds = true
             maxHeight = UiKit.dp(this@OfferRescanActivityV1,320)
@@ -110,6 +124,21 @@ class OfferRescanActivityV1 : Activity() {
         body.addView(technical)
         body.addView(UiKit.secondaryButton(this,"Voltar") { finish() })
         val block = refreshSafety()
+        if (verifiedOriginalOnly) {
+            val offerId = original?.localId
+            if (offerId == null) {
+                notice = OriginalCaptureLookupV1.UNAVAILABLE
+                refreshSafety()
+            } else {
+                val app = applicationContext
+                loadBitmap("Captura original: integridade SHA-256 conferida. Nenhuma releitura foi executada.") {
+                    val result = OriginalCaptureLookupV1.resolve(app, offerId)
+                    val snapshot = result.snapshot ?: throw OriginalRescanUnavailable(result.reason)
+                    snapshot.use { it.decodeBounded() } ?: throw OriginalRescanUnavailable("Não foi possível decodificar a captura original.")
+                }
+            }
+            return
+        }
         val linked = original?.localId?.let { PrivateScreenshotIndexV1.resolve(this,it) }
         val pendingFile = PendingRescanImage111.file(this)
         if(linked != null) load { linked.inputStream() }
@@ -126,6 +155,7 @@ class OfferRescanActivityV1 : Activity() {
     override fun onPause() {
         resumed = false
         main.removeCallbacks(recheck)
+        if (!operation) { main.removeCallbacks(pollSlot); releaseSlot() }
         super.onPause()
     }
 
@@ -133,7 +163,9 @@ class OfferRescanActivityV1 : Activity() {
         // vc108: este processo sobrevive ao fim da jornada; sem recarregar, o bloqueio antigo
         // ("Jornada ativa") ficava preso na tela até o processo morrer.
         RescanProcessStateV108.reload(this)
-        val block = ScreenshotRescanGateV1.precheck(this)
+        val precheck = ScreenshotRescanGateV1.precheck(this, slotNonce)
+        val block = if (precheck == null && journeyActive() && !JourneyRescanSlot111.grantValidFor(this, slotNonce))
+            ScreenshotRescanBlockV1.JOURNEY else precheck
         if (block != null && !operation && state != RescanState109.BLOQUEADA) setState(RescanState109.BLOQUEADA, block.name)
         else if (block == null && state == RescanState109.BLOQUEADA) setState(if (bitmap != null) RescanState109.PRONTA else RescanState109.AGUARDANDO, "unblocked")
         confirm.isEnabled = !operation && bitmap != null && block == null
@@ -154,12 +186,12 @@ class OfferRescanActivityV1 : Activity() {
             block == ScreenshotRescanBlockV1.OTHER_OCR
         if (operation || bitmap == null || !waitable) { if (block == null) queued = queued && bitmap != null; return }
         val journey = journeyActive()
-        if (journey && slotNonce == null) actions.addView(UiKit.margin(UiKit.primaryButton(this, "Revisar agora (pausa curta da leitura)") {
+        if (journey && slotNonce == null) actions.addView(UiKit.margin(UiKit.primaryButton(this, "Revisar sem pausar a jornada") {
             requestSlot()
         }.apply { tag = "now" }, top = 8))
         actions.addView(UiKit.margin(UiKit.secondaryButton(this, if (queued) "Cancelar fila" else "Revisar quando for seguro") {
             queued = !queued
-            bitmap?.let { if (queued) PendingRescanImage111.save(this, it) else PendingRescanImage111.clear(this) }
+            bitmap?.let { if (queued) savePending(it) else clearPending() }
             refreshSafety()
         }.apply { tag = "queue" }, top = 8))
         if (resumed) main.postDelayed(recheck, 4_000L)
@@ -168,7 +200,7 @@ class OfferRescanActivityV1 : Activity() {
     private fun journeyActive() = runCatching { SettingsRepository(this).currentJourneyId().isNotBlank() }.getOrDefault(false)
 
     private fun recheckQueue() {
-        if (destroyed || operation) return
+        if (destroyed || operation || !resumed) return
         val block = refreshSafety()
         if (block == null && queued && bitmap != null) { queued = false; scan() }
         else if (queued && bitmap != null && slotNonce == null && journeyActive() &&
@@ -177,18 +209,18 @@ class OfferRescanActivityV1 : Activity() {
 
     /** vc111: pede ao processo principal uma janela curta; a resposta chega pelo arquivo do slot. */
     private fun requestSlot() {
-        if (operation || bitmap == null || slotNonce != null) return
+        if (operation || !resumed || bitmap == null || slotNonce != null) return
         val nonce = java.util.UUID.randomUUID().toString()
         slotNonce = nonce; slotPolls = 0
         RescanTrace109.record(this, RescanState109.BLOQUEADA.name, "slot_requested")
-        status.text = "Pedindo uma pausa curta da leitura oficial…"
-        runCatching { JourneyRescanSlot111.request(this, nonce) }.onFailure { slotNonce = null; status.text = "Não foi possível pedir a pausa. Tente novamente." }
+        status.text = "Aguardando um intervalo da leitura oficial…"
+        runCatching { JourneyRescanSlot111.request(this, nonce) }.onFailure { slotNonce = null; status.text = "Não foi possível solicitar a releitura. Tente novamente." }
         main.postDelayed(pollSlot, 250L)
     }
 
     private fun checkSlot() {
         val nonce = slotNonce ?: return
-        if (destroyed) return
+        if (destroyed || !resumed) { releaseSlot(); return }
         val slot = JourneyRescanSlot111.read(this)?.takeIf { it.nonce == nonce }
         when {
             slot?.state == "granted" -> {
@@ -200,11 +232,15 @@ class OfferRescanActivityV1 : Activity() {
                 slotNonce = null
                 val denial = runCatching { JourneyRescanSlot111.Denial.valueOf(slot.reason.orEmpty()) }.getOrNull()
                 RescanTrace109.record(this, RescanState109.BLOQUEADA.name, "slot_denied_${slot.reason}")
-                if (denial != JourneyRescanSlot111.Denial.DISABLED && bitmap != null) { queued = true; PendingRescanImage111.save(this, bitmap!!) }
+                if (denial != JourneyRescanSlot111.Denial.DISABLED && denial != JourneyRescanSlot111.Denial.OCR_UNCERTAIN && bitmap != null) { queued = true; bitmap?.let(::savePending) }
                 notice = "Imagem pendente. " + (denial?.message ?: "Releitura indisponível agora.")
                 refreshSafety()
             }
-            ++slotPolls > 16 -> { slotNonce = null; notice = "O app principal não respondeu; a imagem segue pendente."; queued = true; refreshSafety() }
+            ++slotPolls > 16 -> {
+                releaseSlot()
+                notice = "A janela de releitura não foi liberada; a imagem segue pendente."
+                queued = true; bitmap?.let(::savePending); refreshSafety()
+            }
             else -> main.postDelayed(pollSlot, 250L)
         }
     }
@@ -212,7 +248,7 @@ class OfferRescanActivityV1 : Activity() {
     private fun releaseSlot() { slotNonce?.let { runCatching { JourneyRescanSlot111.release(applicationContext, it) } }; slotNonce = null }
 
     private fun pick() {
-        if(operation) return
+        if(operation || verifiedOriginalOnly) return
         @Suppress("DEPRECATION")
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             type = "image/*"
@@ -225,7 +261,7 @@ class OfferRescanActivityV1 : Activity() {
     @Deprecated("Compatibilidade sem AndroidX")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode != PICK || resultCode != RESULT_OK) return
+        if(verifiedOriginalOnly || requestCode != PICK || resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
         if(uri.scheme != "content" || (data.clipData?.itemCount ?: 1) != 1) {
             status.text = "Escolha uma única imagem pelo seletor Android."
@@ -236,7 +272,16 @@ class OfferRescanActivityV1 : Activity() {
         load { requireNotNull(resolver.openInputStream(uri)) }
     }
 
-    private fun load(open: () -> java.io.InputStream) {
+    // Exact-original mode never restores or persists an unkeyed pending image.
+    private fun savePending(image: Bitmap) { if (!verifiedOriginalOnly) PendingRescanImage111.save(this, image) }
+    private fun clearPending() { if (!verifiedOriginalOnly) PendingRescanImage111.clear(this) }
+    private class OriginalRescanUnavailable(message: String) : Exception(message)
+
+    private fun load(open: () -> java.io.InputStream) = loadBitmap("Imagem aberta para comparação manual. Nenhuma leitura foi executada.") {
+        ScreenshotRescanImageV1.decode(open())
+    }
+
+    private fun loadBitmap(successNotice: String, decode: () -> Bitmap) {
         operation = true; choose.isEnabled = false; confirm.isEnabled = false
         clearSupplement()
         status.text = "Abrindo imagem…"
@@ -244,7 +289,7 @@ class OfferRescanActivityV1 : Activity() {
         val token = ++generation
         val weak = WeakReference(this)
         try { executor.execute {
-            val result = runCatching { ScreenshotRescanImageV1.decode(open()) }
+            val result = runCatching { decode() }
             main.post {
                 val activity = weak.get()
                 if(activity == null || activity.destroyed || activity.generation != token) {
@@ -256,10 +301,12 @@ class OfferRescanActivityV1 : Activity() {
                         activity.bitmap?.recycle()
                         activity.bitmap = image
                         activity.preview.setImageBitmap(image)
-                        activity.notice = "Imagem aberta para comparação manual. Nenhuma leitura foi executada."
+                        activity.notice = successNotice
                         activity.setState(RescanState109.PRONTA, "${image.width}x${image.height}")
                     }.onFailure {
-                        activity.notice = "Não foi possível abrir a imagem (limite 16 MB / 40 MP)."
+                        activity.notice = if (activity.verifiedOriginalOnly) OriginalCaptureLookupV1.UNAVAILABLE +
+                            ". " + ((it as? OriginalRescanUnavailable)?.message ?: "Não foi possível abrir a imagem verificada.")
+                        else "Não foi possível abrir a imagem (limite 16 MB / 40 MP)."
                         activity.setState(RescanState109.FALHA, "decode_${it.javaClass.simpleName}")
                     }
                     activity.refreshSafety()
@@ -279,19 +326,41 @@ class OfferRescanActivityV1 : Activity() {
         val app = applicationContext
         val weak = WeakReference(this)
         val grantNonce = slotNonce
+        val requestJourney = SettingsRepository(app).currentJourneyId()
+        var nativeTicket: NativeOcrLockV1.Ticket? = null
+        val originalIs99 = verifiedOriginalOnly && original?.sourcePackage == AppSignals.NINETY_NINE_PACKAGE
         val blocked = ScreenshotRescanExecutionV1.submit(
-            acquire = { ScreenshotRescanGateV1.acquire(this) },
-            release = { ScreenshotRescanGateV1.complete() },
+            acquire = {
+                RescanProcessStateV108.reload(this)
+                if (journeyActive() && !JourneyRescanSlot111.grantValidFor(this, grantNonce)) ScreenshotRescanBlockV1.JOURNEY
+                else {
+                    val gate = ScreenshotRescanGateV1.acquire(this, grantNonce)
+                    if (gate != null) gate else {
+                        nativeTicket = NativeOcrOwnershipV1.acquire(app, NativeOcrLockV1.Kind.RESCAN, yieldToOfficial = grantNonce != null)
+                        if (nativeTicket != null) null else {
+                            ScreenshotRescanGateV1.complete()
+                            if (NativeOcrOwnershipV1.state(app) == NativeOcrLockV1.State.UNCERTAIN)
+                                ScreenshotRescanBlockV1.NATIVE_UNCERTAIN else ScreenshotRescanBlockV1.OTHER_OCR
+                        }
+                    }
+                }
+            },
+            release = {
+                nativeTicket?.complete()
+                ScreenshotRescanGateV1.complete()
+                grantNonce?.let { runCatching { JourneyRescanSlot111.release(app, it) } }
+            },
             prepare = { SettingsRepository(app).load() },
             transfer = {
                 // Transfer first: destruction must never recycle the worker's input.
                 bitmap = null
                 preview.setImageDrawable(null)
                 operation = true; confirm.isEnabled = false; choose.isEnabled = false
-                status.text = "Revisando uma imagem localmente…"
+                status.text = if (requestJourney.isBlank()) "Revisando uma imagem localmente…"
+                    else "Releitura experimental em andamento. O reconhecimento de novas ofertas pode ficar limitado até a conclusão."
                 setState(RescanState109.PROCESSANDO, "ocr_started")
                 warning = Runnable {
-                    status.text = "OCR ainda não terminou. Aguarde; novas capturas ficam bloqueadas até a tarefa terminar. Se travar, force a parada do app nas configurações Android e reabra."
+                    status.text = "O OCR da imagem ainda está em andamento. Aguarde a conclusão antes de pedir outra releitura."
                     RescanTrace109.record(applicationContext, RescanState109.PROCESSANDO.name, "ocr_slow_20s")
                 }.also { main.postDelayed(it,20_000L) }
                 // vc110: a tela nunca fica indefinidamente em "Processando". A exclusão do OCR
@@ -299,33 +368,54 @@ class OfferRescanActivityV1 : Activity() {
                 hardTimeout = Runnable {
                     setState(RescanState109.FALHA, "ui_timeout_60s")
                     status.text = "A leitura excedeu 60 s. O OCR nativo ainda pode estar ocupado: novas leituras ficam bloqueadas até ele terminar. " +
-                        "Se continuar assim, feche o app pelas configurações do Android e tente de novo. (Diagnóstico: rescan_trace_109)"
+                        "A captura continua amostrando. Se o OCR nunca concluir, reinicie o aparelho para voltar a interpretar ofertas. (Diagnóstico: rescan_trace_109)"
                 }.also { main.postDelayed(it, 60_000L) }
             },
             executor = executor,
             work = { settings ->
-                val print = RescanSupplementV108.fingerprint(image)
+                RescanProcessStateV108.reload(app)
+                check(requestJourney == SettingsRepository(app).currentJourneyId() &&
+                    ScreenshotRescanGateV1.nativeStartBlock(app, grantNonce) == null) { "rescan_authorization_expired" }
                 val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                try {
+                val text = try {
                     val task = recognizer.process(InputImage.fromBitmap(image,0))
-                    val text = ScreenshotRescanExecutionV1.awaitCompletion { Tasks.await(task) }
+                    ScreenshotRescanExecutionV1.awaitCompletion { Tasks.await(task) }
+                } finally {
+                    runCatching { recognizer.close() }
+                    nativeTicket?.complete()
+                }
+                val print = RescanSupplementV108.fingerprint(image)
+                run {
                     RescanTrace109.record(app, RescanState109.PROCESSANDO.name, "ocr_done_${text.text.length}")
-                    var offers = SpatialOfferParser.parse(text,AppSignals.UBER_PACKAGE,"diagnostic-rescan",settings,image.width,image.height)
-                    // vc109: sem card pelo caminho histórico, tenta a mesma rota espacial do Reader ao vivo
-                    // (processo isolado; nada é gravado) e completa busca/destino pelo texto do card.
-                    val spatial = OfferSpatialIsolation0221.lines(text)
-                    if (offers.isEmpty()) offers = UberSpatialParser0221.parseLines(spatial, text.text, settings, image.width, image.height)
-                    offers = offers.map(OfferContextCompletion109::complete)
+                    val offers = if (originalIs99) {
+                        FlexibleDriverOfferParser.parseSpatial(
+                            result = text,
+                            platform = "99",
+                            sourcePackage = AppSignals.NINETY_NINE_PACKAGE,
+                            captureMethod = "diagnostic-rescan/99",
+                            settings = settings,
+                            frameWidth = image.width,
+                            frameHeight = image.height,
+                        )
+                    } else {
+                        // Mantém o caminho homologado da galeria e das capturas Uber.
+                        val spatial = OfferSpatialIsolation0221.lines(text)
+                        val parsed = SpatialOfferParser.parse(text, AppSignals.UBER_PACKAGE, "diagnostic-rescan", settings, image.width, image.height)
+                        val candidates = parsed.ifEmpty {
+                            UberSpatialParser0221.parseLines(spatial, text.text, settings, image.width, image.height)
+                        }
+                        candidates.map(OfferContextCompletion109::complete)
+                    }
                     require(offers.size <= 1) { "multiple_cards" }
-                    lastDrop = if (offers.isEmpty()) runCatching { OfferDropDiagnosis109.diagnose(spatial, settings) }.getOrNull() else null
+                    lastDrop = if (offers.isEmpty() && !originalIs99) runCatching {
+                        OfferDropDiagnosis109.diagnose(OfferSpatialIsolation0221.lines(text), settings)
+                    }.getOrNull() else null
                     offers.singleOrNull() to print
-                } finally { recognizer.close() }
+                }
             },
             dispose = { image.recycle() },
             deliver = { result -> main.post {
                 val activity = weak.get()
-                // vc111: devolve a janela ao Reader oficial assim que o OCR da releitura termina.
-                grantNonce?.let { runCatching { JourneyRescanSlot111.release(app, it) } }
                 if (activity?.slotNonce == grantNonce) activity?.slotNonce = null
                 if(activity != null && !activity.destroyed) {
                     activity.warning?.let(main::removeCallbacks); activity.warning = null
@@ -341,26 +431,36 @@ class OfferRescanActivityV1 : Activity() {
                             if (fresh == null) "Releitura concluída: nenhuma oferta reconhecida nesta imagem${RescanDropText109.describe(lastDrop)}. Nenhum dado oficial mudou."
                             else ScreenshotRescanComparisonV1.describe(activity.original,fresh) +
                                 "\n\nPrévia recalculada; nenhum dado oficial foi sobrescrito ou sincronizado." +
-                                activity.offerSupplement(fresh, print) },
+                                (if (originalIs99) "" else activity.offerSupplement(fresh, print)) },
                         onFailure = { error -> ScreenshotRescanFailureV108.message(error) },
                     )
                     activity.refreshSafety()
-                    result.getOrNull()?.first?.let(activity::showFresh)
+                    result.getOrNull()?.first?.let { activity.showFresh(it, previewOnly = originalIs99) }
                 }
             }; Unit },
         )
-        if(blocked != null) { releaseSlot(); setState(RescanState109.BLOQUEADA, "submit_${blocked.name}"); refreshSafety() }
-        else PendingRescanImage111.clear(app)
+        if (blocked != null) {
+            releaseSlot()
+            notice = blocked.message
+            if (blocked == ScreenshotRescanBlockV1.OTHER_OCR && journeyActive()) {
+                queued = true
+                savePending(image)
+            }
+            setState(RescanState109.BLOQUEADA, "submit_${blocked.name}")
+            refreshSafety()
+        }
+        else clearPending()
     }
 
     /** vc110: oferta relida no card aprovado + Conferir / Completar / confirmação de corrida. */
-    private fun showFresh(fresh: RideOffer) {
+    private fun showFresh(fresh: RideOffer, previewOnly: Boolean) {
         listOf("fresh_card", "check", "ride", "ride_note").forEach { tag -> actions.findViewWithTag<android.view.View>(tag)?.let(actions::removeView) }
         actions.addView(UiKit.margin(OfferCardView110.build(this, fresh).apply { tag = "fresh_card" }, top = 10), 0)
         actions.addView(UiKit.margin(UiKit.secondaryButton(this, "Conferir oferta") {
             status.visibility = if (status.visibility == android.view.View.VISIBLE) android.view.View.GONE else android.view.View.VISIBLE
         }.apply { tag = "check" }, top = 8), 1)
         status.visibility = android.view.View.GONE
+        if (previewOnly) return
         val o = original
         val journeyExists = o?.journeyId?.let { LocalStore.get(this).journey(it) != null } == true
         if (!RescanRideDecision110.trustworthy(o, fresh, journeyExists)) {

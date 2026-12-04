@@ -195,9 +195,9 @@ class Field97RegressionContractTest {
     }
     @Test fun privateIndexIsExactNewCaptureOnlyAndRetentionFollowsCache() {
         val index=source("PrivateScreenshotIndexV1")
-        assertTrue(index.contains("index.optString(fullOfferId)"));assertTrue(index.contains("it.parentFile == dir && it.isFile"))
+        assertTrue(index.contains("fileName(read(context), fullOfferId)"));assertTrue(index.contains("it.parentFile == dir && it.isFile"))
         assertTrue(index.contains("index.length() > 30"));assertFalse(index.contains("MediaStore"));assertFalse(index.contains("take(8)"))
-        assertTrue(source("PrivateScreenshotStore").contains("PrivateScreenshotIndexV1.saved(context, offer.localId, savedFile)"))
+        assertTrue(source("PrivateScreenshotStore").contains("PrivateScreenshotIndexV1.saved(context, offer.localId, savedFile, sha256)"))
         assertTrue(source("PrivateScreenshotStore").contains("PrivateScreenshotIndexV1.clear(context)"))
     }
     @Test fun comparisonsDistinguishEqualRecoveredDifferentMissing() {
@@ -209,7 +209,7 @@ class Field97RegressionContractTest {
     }
     @Test fun rollbackBlocksNewExecutionWithoutMutatingJourney() {
         val guard=source("ScreenshotRescanGateV1")
-        assertTrue(guard.contains("lease.acquireChecked { safety(context) }"))
+        assertTrue(guard.contains("lease.acquireChecked { safety(context, nonce) }"))
         assertTrue(guard.contains("putBoolean(\"enabled\",enabled)"))
         assertTrue(source("OfferRescanActivityV1").contains("Desativar rescan (rollback)"))
     }

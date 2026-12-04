@@ -2,7 +2,7 @@
 
 SINGLE_SOURCE_OF_TRUTH: true
 CANONICAL_CONTINUITY_VERSION: 2026-10-15.1
-CURRENT_HEAD_STAGE: 0.33.38-field / versionCode 115 — candidata isolada de vc114 + PR #23; gates CI/assinatura aprovados; homologação física pendente
+CURRENT_HEAD_STAGE: 0.33.39-field / versionCode 116 — gate de homologação do PR #39; geração assinada depende de aprovação
 GREEN_BASELINE_BEFORE_DOC_CLEANUP: 35885221f36b7f048af229745d75f1e483bc6524
 Base Android homologada: `0.33.6-field / versionCode 83`
 Field validada mais recente: `0.33.8-field / versionCode 85`
@@ -17,12 +17,31 @@ HEAD anterior vc110: `0.33.33-field / versionCode 110` (estabilização do Reade
 HEAD anterior vc111: `0.33.34-field / versionCode 111` (Histórico Uber por geometria, releitura na jornada, Conferência e evidência do Reader)
 HEAD anterior vc112: `0.33.35-field / versionCode 112` (R3 Reader principal com M1 de reserva; falha de detecção do serviço)
 HEAD anterior vc113: `0.33.36-field / versionCode 113` (detecção do serviço R3 corrigida)
-HEAD atual: `0.33.38-field / versionCode 115` (integração isolada para homologação, não main)
+HEAD atual: `0.33.39-field / versionCode 116` (gate de homologação no draft #39)
 HEAD candidato vc99: `0.33.22-field / versionCode 99` (aguardando homologação física)
 
 > Este arquivo é a única fonte operacional de verdade para agentes e continuidade do desenvolvimento.
 > Histórico de fases, QA, handoffs, manifests de ZIP e roadmaps antigos foram removidos do branch principal e permanecem recuperáveis pelo Git.
 > Antes de qualquer alteração, valide também o código e os serviços atuais. Se houver conflito entre este arquivo e documentação histórica de commits antigos, este arquivo + estado atual do código/serviços prevalecem.
+
+## Gate de campo vc116 — draft #39
+
+- A versão `0.33.39-field` / versionCode 116 usa `com.srrotas.app` e o mesmo certificado da vc115. A geração é manual, sobre o SHA revisado, com apenas um APK operacional. O repositório público recebe somente o pacote criptografado para o destinatário autorizado. [Procedimento e roteiro](docs/contracts/FIELD-VC116-GATE.md).
+- O reinício explícito adquire o lock de manutenção dentro do processo que será encerrado e o processo auxiliar relança o app após receber a morte do endpoint Binder. O marcador nativo é publicado por rename no mesmo diretório privado. Recuperação usa contador de boot, ID de boot do kernel quando legível ou regressão comprovada do relógio monotônico.
+- A releitura durante jornada fica desativada por padrão. A configuração experimental pode ser alterada separadamente e a visualização de capturas permanece disponível. O experimento aguarda a janela de ociosidade do Reader e exibe aviso no Agora e na janela flutuante.
+
+## Relatório de campo #32 — integração vc115 em revisão
+
+- Branch `integration/field-vc115-issue-32` sobre PR #30 `06124794`. Integra a linha #33 → #34 → #37 → #38 e a linha #33 → #35 → #36. Mantém `0.33.38-field`, versionCode 115 e o layout principal do Histórico.
+- O painel expandido da janela flutuante preserva os tamanhos anteriores em Normal e Amplo. Compacto é uma opção nova e reduz largura e margens. Nenhuma fórmula do HUD foi alterada.
+- A IA apresenta limitações existentes do motor quando faltam dados. O Histórico e Estatísticas distinguem tarifa ausente de valor zero e mostram ações de acordo com a evidência disponível. A presença de registros digitalizados aguardando conferência não comprova corridas realizadas.
+- Na segunda rodada do draft #39, os 12 segundos restringem somente o início de uma releitura autorizada por nonce e jornada. O lock privativo entre processos acompanha a tarefa nativa de M1, R3, releitura e OCR auxiliar. A conclusão, inclusive falha/cancelamento sinalizados pelo ML Kit, é o único evento de liberação de uma tarefa entregue ao SDK. Mudança de geração invalida resultados e pode rearmar a captura, mas não libera o OCR anterior. Consulte o [contrato de posse do OCR](docs/contracts/NATIVE-OCR-OWNERSHIP.md).
+- Permanecem pendentes a causa da parada prolongada do R3, a recuperação de casos sem detecção e as medições de precisão Uber/99 com gabarito. Evidência R3 de interpretação incompleta não é uma oferta oficial. Releitura de captura original exige vínculo exato e hash. Uma gravação vinculada à 99 usa o parser espacial existente da plataforma, em prévia local.
+- O diagnóstico R3 persiste idade do último OCR bem-sucedido, estágio recente e contadores redigidos na cadência existente. Configurações do R3 permite consultar e reler quadros elegíveis com zero candidatos, por ID e hash, dentro da retenção existente. A releitura de conferência não cria oferta.
+- Novas imagens privadas M1 registram hash dos bytes salvos na mesma operação que vincula o ID da oferta. Entradas antigas sem hash continuam legadas. A digitalização guarda campos e não passa a reter imagens.
+- IA e Estatísticas compartilham orientação determinística para ofertas/corridas locais na fila, conferências, registros importados e corridas marcadas em andamento dentro do recorte. A ausência de evidência local não comprova ausência de atividade ou falta de digitalização.
+- Compacto, Normal e Amplo respeitam a largura disponível. Ações de rota empilham em recorte estreito ou com fonte ampliada.
+- Homologação em aparelho e revisão cruzada pendentes. Sem release nesta integração.
 
 ## 18/11/2026 — IA conversacional Android sobre vc115 (homologação pendente)
 - Branch `feature/ia-conversacional-android-vc115`, baseada na integração vc115 PR #24, HEAD original `f12f8feb3c59a86974fe5b25c6da5a4476d3689d`. Esta base preserva Reader/OCR/HUD e captura original, que ainda não estão integrados em `main`. Não gerar APK a partir da base vc113 de `main`.

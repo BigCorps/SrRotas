@@ -27,9 +27,9 @@ class Release028ContractTest {
     @Test fun compactFloatingWindowRemainsAFirstClassSetting() {
         val settings = source("FloatingWindowSettingsActivity027034.kt")
         val bubble = source("JourneyBubbleController.kt")
-        assertTrue(settings.contains("Usar painel compacto"))
-        assertTrue(settings.contains("setCompactPanel(compactPanel.isChecked)"))
-        assertTrue(bubble.contains("prefs.compactPanel()"))
+        assertTrue(settings.contains("""listOf("Normal", "Compacto", "Amplo")"""))
+        assertTrue(settings.contains("prefs.setPanelDensity("))
+        assertTrue(bubble.contains("prefs.panelDensity()"))
         assertTrue(bubble.contains("private fun panelDp"))
     }
 

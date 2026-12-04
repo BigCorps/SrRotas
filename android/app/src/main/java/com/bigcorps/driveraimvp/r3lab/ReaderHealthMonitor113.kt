@@ -39,6 +39,7 @@ object ReaderHealthMonitor113 {
         // Estado em memória do coordenador (sem SQLite na thread principal a cada 2,5 s).
         val snap = runCatching { JourneyCoordinator.snapshot(c) }.getOrNull()
         val open = journeyId.isNotBlank() && (snap == null || snap.journeyState == com.srrotas.app.JourneyOperationalState.ACTIVE || snap.journeyState == com.srrotas.app.JourneyOperationalState.PAUSED)
+        val native = if (open) com.srrotas.app.JourneyRescanSlot111.diagnostic(c) else null
         return ReaderHealthInputs(
             journeyOpen = open,
             journeyObserving = open && runCatching { JourneyCoordinator.canObserveOffers(c) }.getOrDefault(true),
@@ -52,6 +53,8 @@ object ReaderHealthMonitor113 {
             serviceConnected = ReaderHeartbeat113.connected,
             tickAgeMs = ReaderHeartbeat113.tickAgeMs(c),
             ocrPoisoned = ReaderHeartbeat113.persistedPoisoned(c),
+            nativeRescanActive = native?.optString("owner") == "RESCAN",
+            nativeOcrBlocked = native?.let { it.optString("state") == "UNCERTAIN" || it.optLong("age_ms") >= 60_000L } == true,
         )
     }
 
@@ -130,8 +133,13 @@ object ReaderHealthMonitor113 {
         JourneyBubbleController.show(c) // contagem de reanexação só em discardDetached
     }
 
+    fun noticeText(v: ReaderVerdict?): String? =
+        v?.takeIf { it.needsUser }?.let(::message)
+
     fun message(v: ReaderVerdict): String = when (v.reason) {
-        "ocr_stuck_restart_required" -> "O OCR do leitor R3 travou. Toque para recuperar esta jornada com o M1 ou reiniciar o app."
+        "native_rescan_active" -> "Releitura em andamento. O reconhecimento de novas ofertas está limitado até a conclusão."
+        "ocr_stuck_restart_required", "native_ocr_unfinished" ->
+            "O OCR do leitor ainda não confirmou a conclusão. Aguarde ou reinicie o aparelho se a leitura não voltar."
         "accessibility_disabled" -> "A Acessibilidade do Sr. Rotas está desligada. Toque para reativar o R3 ou usar o M1 nesta jornada."
         "accessibility_not_connected", "r3_heartbeat_stale" -> "O leitor R3 parou de responder. Toque para recuperar a leitura desta jornada."
         "fallback_needs_m1_authorization" -> "O leitor R3 foi desativado nesta jornada. Toque para autorizar a captura do M1."
@@ -207,6 +215,13 @@ class JourneyReaderRecoveryActivity113 : Activity() {
         body.addView(UiKit.margin(UiKit.secondaryButton(this, "← Voltar") { finish() }, top = 2))
         body.addView(SrUi023.title(this, "Leitor desta jornada", 22f))
         body.addView(SrUi023.body(this, stateText(v), 12.5f))
+        if (inputs.nativeRescanActive && !inputs.nativeOcrBlocked) return
+        if (inputs.nativeOcrBlocked) {
+            body.addView(UiKit.margin(SrUi023.body(this,
+                "A última tarefa de leitura ainda não confirmou a conclusão. Aguarde. Se a leitura não voltar, reinicie o aparelho. A jornada permanece registrada.",
+                12f), top = 10))
+            return
+        }
         if (!inputs.journeyOpen) { body.addView(UiKit.margin(SrUi023.body(this, "Nenhuma jornada aberta.", 11f), top = 8)); return }
         body.addView(UiKit.margin(SrUi023.body(this, "A jornada continua aberta e o Histórico é preservado em qualquer opção abaixo.", 10.5f), top = 6))
         if (v.state == ReaderState.ACTIVE_M1 || v.state == ReaderState.ACTIVE_R3) return
@@ -215,11 +230,7 @@ class JourneyReaderRecoveryActivity113 : Activity() {
         if (!inputs.ocrPoisoned) body.addView(UiKit.margin(UiKit.primaryButton(this, "Recuperar esta jornada com o M1 (autorizar captura)") { recoverWithM1() }, top = 12))
         when {
             inputs.ocrPoisoned -> {
-                body.addView(UiKit.margin(SrUi023.body(this, "O OCR do R3 travou e só é liberado reiniciando o app (nunca um segundo OCR por cima). A jornada e o Histórico continuam; a Acessibilidade volta sozinha.", 10.5f), top = 10))
-                body.addView(UiKit.margin(UiKit.primaryButton(this, "Reiniciar o leitor R3 (reabre o app)") { ReaderRestart113.restart(this) }, top = 6))
-                body.addView(UiKit.margin(UiKit.secondaryButton(this, "Abrir informações do app (Forçar parada)") {
-                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
-                }, top = 6))
+                body.addView(UiKit.margin(SrUi023.body(this, "O OCR do R3 ainda não concluiu. Aguarde a tarefa. Se ela não concluir, reinicie o aparelho para recuperar a leitura.", 10.5f), top = 10))
             }
             !inputs.serviceConfigured -> body.addView(UiKit.margin(UiKit.secondaryButton(this, "Reativar o R3: abrir Acessibilidade") {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
